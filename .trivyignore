@@ -1,0 +1,17 @@
+# Trivy ignore list for the contextmatrix-architect image scan.
+#
+# The image-scan job fails on CRITICAL/HIGH vulnerabilities that have an
+# upstream fix (ignore-unfixed: true). Every entry must carry a justification;
+# review on each base-image bump and delete entries whose fix has shipped.
+
+# --- The distroless base-debian13:nonroot runtime (7088bf1c, the digest the
+# tag still serves on 2026-12-05) ships libssl3t64 3.5.9-1~deb13u1. Debian
+# fixed both CVEs in 3.5.10-1~deb13u1 (DSA-6682-1); distroless has not rebuilt
+# on it yet. Both are QUIC-only DoS bugs: CVE-2026-107494 (unbounded
+# RETIRE_CONNECTION_ID frame queueing) and CVE-2026-124709 (memory leak in QUIC
+# stream handling). Nothing in the image loads libssl3: the architect binary is
+# static Go (CGO_ENABLED=0, crypto/tls), rg is a static musl build, and the
+# claude binary links only glibc and carries no libssl reference. Clears when a
+# distroless base-debian13 digest ships libssl3t64 >= 3.5.10.
+CVE-2026-107494
+CVE-2026-124709
