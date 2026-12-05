@@ -14,12 +14,12 @@ require (
 	github.com/mhersson/contextmatrix-harness v0.29.0
 	github.com/mhersson/contextmatrix-protocol v0.47.0
 	github.com/mhersson/contextmatrix-vendorkit v0.1.4
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/net v0.63.0
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
