@@ -178,6 +178,7 @@ jobs:
           # Only run the vulnerability scanner, as every contextmatrix image
           # scan does.
           scanners: vuln
+          trivyignores: .trivyignore
 
   # Publishes only from a push or a dispatch, never from a pull request. A
   # fork's pull request runs its own copy of this file, so keeping forks off
