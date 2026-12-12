@@ -305,7 +305,7 @@ own per-card limits do.
 
 | Where | What you see and do |
 |---|---|
-| New blueprint dialog | The "Cost cap" field: pick an amount, or No cap. A capped blueprint needs a model ContextMatrix has a price for, and the dialog says so. |
+| New blueprint dialog | The "Cost cap" field: pick an amount, or No cap. |
 | The scale bar | The cost at its right end, such as "$1.20 of $5.00", with a thin meter that changes colour at 80% and turns red at the cap. Without a cap it reads "$1.20, no cap". |
 | Click the cost | A small box with what is spent and the cap: +$2, +$5 and +$10 buttons, a "Cap in USD" field, a "No cap" box, and Save. |
 | Type it | `cap <amount>` or `cap off`: the same change. |
@@ -315,9 +315,23 @@ How it behaves:
 - A new cap must be above what is already spent, or nothing changes ("Nothing
   changed: the blueprint has spent $2.14; a cap must be above that, or reply
   `cap off`.").
-- A change applies at once, also to a run that is working, from its next call
-  to the model: a raise lets it go on, and a lower cap it has already passed
-  stops it.
+- A change is stored at once. Outside Claude Code subscription mode, a run
+  that is working on a model ContextMatrix has a price for meets it from its
+  next call to the model: a raise lets it go on, and a lower cap it has
+  already passed stops it.
+- In Claude Code subscription mode Claude Code enforces the cap: a run starts
+  with what the cap leaves, or the per-run limit if that is lower, as its
+  Claude Code budget and keeps it, so a cap change applies from the next run,
+  and the cost on the scale bar moves when a run ends. A run that `abort` or
+  End session cuts short counts only what its finished `claude` processes
+  cost, and a run a restart cut short counts $0. An AI responder runs
+  outside the budget of the run that asked, so the two together can pass
+  what the cap left. See [Claude Code subscription
+  mode](guide.md#claude-code-subscription-mode).
+- Outside Claude Code subscription mode, a model ContextMatrix has no price
+  for runs too, but the cap cannot stop its runs while they work: the
+  architect's own per-run limit bounds each one, and once the cap is used up
+  the next run does not start.
 - A run starts only if the cap leaves at least what such a run usually costs
   on this blueprint, and never less than $0.10.
 - If the cap leaves too little for the AI responder, the stage answers that
@@ -338,8 +352,9 @@ the mode, the cap and what is spent, but there they cannot be clicked.
 - Raise the cap above the one it stopped under, or remove it: the stopped
   stage runs again at once ("Cost cap raised from $2.00 to $4.00; resuming
   Readiness.").
-- If the cap was already raised while the run was ending, the message says
-  "The cap is now $4.00: reply `continue` and it goes on."
+- If the cap was already raised while the run was ending (in Claude Code
+  subscription mode, at any time while it worked), the message says "The cap
+  is now $4.00: reply `continue` and it goes on."
 - `continue` without a raise runs the stage again, and it meets the cap again.
 - A retrospective the cap stopped does not resume on a raise: its message ends
   "Raise the cap by clicking the cost on the scale bar (or reply `cap <usd>`),
@@ -539,8 +554,9 @@ See [Installing](installing.md).
 
 Pick the model in the New blueprint dialog's "Model" field. Every role in the
 blueprint uses it, unless whoever runs the architect has set a model for a
-particular role. A blueprint with a cost cap needs a model ContextMatrix has a
-price for.
+particular role. ContextMatrix prices only the blueprint's model, so outside
+Claude Code subscription mode a role with a model of its own runs unpriced,
+and the cost cap cannot stop its runs while they work.
 
 In Claude Code subscription mode the model is a Claude Code model ID, such as
 `claude-sonnet-5-5`. A per-role override in `models` is written as an
@@ -552,8 +568,8 @@ that role's runs. Under `claude -p`, Fable can spend paid usage credits
 without asking. An override equal to the blueprint's model
 changes nothing. One that maps to no Claude Code ID (`openai/gpt-5.5`, for
 example) is ignored with a warning in the log, and the blueprint's model runs
-that role. A kept override differing from the blueprint's model runs
-unpriced, as an override does elsewhere.
+that role. A kept override's runs are bound by the cost cap like every run in
+this mode.
 
 ## The sheet's marks
 

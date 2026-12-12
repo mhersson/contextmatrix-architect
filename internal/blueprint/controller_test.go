@@ -313,6 +313,17 @@ func startInput(id string) StartInput {
 	}
 }
 
+// claudeCodeInput starts BP1 on a Claude Code session capped at capUSD,
+// with a price from CM that Claude Code runs ignore.
+func claudeCodeInput(capUSD float64) StartInput {
+	in := startInput("BP1")
+	in.CostCapUSD = capUSD
+	in.Price = testPrice()
+	in.Endpoint = protocol.LLMEndpoint{Type: protocol.LLMEndpointTypeClaudeCode, OAuthToken: testKey}
+
+	return in
+}
+
 func TestStart_CreatesOnceThenReopens(t *testing.T) {
 	c, st, _, rec := newController(t, artifactRun("# Need"))
 	ctx := context.Background()
@@ -863,13 +874,14 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 	double := &protocol.ModelPrice{PromptUSDPerMTok: 2, CompletionUSDPerMTok: 20}
 
 	tests := []struct {
-		name     string
-		bpModel  string // the model the blueprint was created on; "" is the session's
-		price    *protocol.ModelPrice
-		runModel string
-		capUSD   float64
-		want     float64
-		reruns   bool
+		name       string
+		bpModel    string // the model the blueprint was created on; "" is the session's
+		price      *protocol.ModelPrice
+		claudeCode bool
+		runModel   string
+		capUSD     float64
+		want       float64
+		reruns     bool
 	}{
 		{name: "each line at the higher of reported and priced", runModel: "session/model", want: 0.35, reruns: true},
 		{name: "the cap counts it", runModel: "session/model", capUSD: 0.30, want: 0.35},
@@ -881,6 +893,14 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 		{
 			name: "a run on the blueprint's model at its stored price", bpModel: "old/model", price: double,
 			runModel: "old/model", want: 0.35, reruns: true,
+		},
+		{
+			name: "on Claude Code a run on the session's model counts what was reported", price: double, claudeCode: true,
+			runModel: "session/model", want: 0.20, reruns: true,
+		},
+		{
+			name: "on Claude Code a run on the blueprint's model ignores its stored price", bpModel: "old/model", claudeCode: true,
+			runModel: "old/model", want: 0.20, reruns: true,
 		},
 	}
 
@@ -916,6 +936,11 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 
 			in := startInput("BP1")
 			in.Price = tt.price
+
+			if tt.claudeCode {
+				in.Endpoint = claudeCodeInput(0).Endpoint
+			}
+
 			require.NoError(t, c.Start(ctx, in))
 			c.Wait("BP1")
 
@@ -1142,7 +1167,7 @@ func TestMessage_CostCap(t *testing.T) {
 	}{
 		{name: "nothing left is refused", capUSD: 1, spentUSD: 1},
 		{name: "less left than the run cap runs clamped", capUSD: 1.5, spentUSD: 0.5, wantRun: true, wantRunCap: 1},
-		{name: "capped without a price is refused", capUSD: 1, spentUSD: 0, noPrice: true},
+		{name: "capped without a price runs under the per-run cap alone", capUSD: 1, spentUSD: 0, noPrice: true, wantRun: true, wantRunCap: 2},
 	}
 
 	for _, tt := range tests {
@@ -1181,10 +1206,6 @@ func TestMessage_CostCap(t *testing.T) {
 				assert.Equal(t, "m1", ev.Payload["message_id"], "the refused need stays in the audit log")
 				assert.Equal(t, "the need", ev.Payload["need"])
 
-				if tt.noPrice {
-					assert.Contains(t, ev.Payload["message"], "session/model", "the refusal names the model")
-				}
-
 				assert.Equal(t, []string{"intake"}, capStops(t, st), "a refusal of the blueprint cap is a cap stop")
 				assert.InDelta(t, tt.capUSD, ev.Payload["cap_usd"], 1e-9)
 				assert.InDelta(t, tt.spentUSD, ev.Payload["blueprint_spent_usd"], 1e-9)
@@ -1193,7 +1214,7 @@ func TestMessage_CostCap(t *testing.T) {
 			}
 
 			require.Equal(t, 1, runner.calls())
-			assert.InDelta(t, tt.wantRunCap, runCapOf(t, runner.input(0)), 1e-9, "the run cap is what is left of the blueprint cap")
+			assert.InDelta(t, tt.wantRunCap, runCapOf(t, runner.input(0)), 1e-9)
 			assert.False(t, rec.has(EventError))
 		})
 	}
@@ -1393,14 +1414,18 @@ func TestRun_TheFloorCompareAndItsMessageAgreeInWholeCents(t *testing.T) {
 
 func TestRun_AMaxCostStopIsACapStopWhenTheBlueprintCapBinds(t *testing.T) {
 	tests := []struct {
-		name    string
-		runCap  float64
-		capUSD  float64
-		capStop bool
+		name       string
+		runCap     float64
+		capUSD     float64
+		claudeCode bool
+		capStop    bool
 	}{
 		{name: "what the blueprint had left bound the run", runCap: 2, capUSD: 1, capStop: true},
 		{name: "without a per-run cap the blueprint's binds", runCap: 0, capUSD: 1, capStop: true},
 		{name: "the per-run cap bound the run", runCap: 0.5, capUSD: 10},
+		{name: "on Claude Code what the blueprint had left bound the run", runCap: 2, capUSD: 1, claudeCode: true, capStop: true},
+		{name: "on Claude Code without a per-run cap the blueprint's binds", runCap: 0, capUSD: 1, claudeCode: true, capStop: true},
+		{name: "on Claude Code the per-run cap bound the run", runCap: 0.5, capUSD: 10, claudeCode: true},
 	}
 
 	for _, tt := range tests {
@@ -1414,6 +1439,11 @@ func TestRun_AMaxCostStopIsACapStopWhenTheBlueprintCapBinds(t *testing.T) {
 			in := startInput("BP1")
 			in.CostCapUSD = tt.capUSD
 			in.Price = testPrice()
+
+			if tt.claudeCode {
+				in = claudeCodeInput(tt.capUSD)
+			}
+
 			require.NoError(t, c.Start(ctx, in))
 			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
 			c.Wait("BP1")
@@ -1509,6 +1539,227 @@ func TestCapStop_IsUsedUpOnlyWithNoWholeCentLeft(t *testing.T) {
 			assert.Equal(t, tt.want, s.usedUp())
 		})
 	}
+}
+
+func TestClaudeCode_TheBinaryGetsWhatTheBlueprintCapLeaves(t *testing.T) {
+	tests := []struct {
+		name    string
+		capUSD  float64
+		perRun  float64
+		noPrice bool
+		want    float64
+	}{
+		{name: "a capped blueprint without a price runs", capUSD: 1, perRun: 2, noPrice: true, want: 0.75},
+		{name: "a price CM sent changes nothing", capUSD: 1, perRun: 2, want: 0.75},
+		{name: "the per-run cap below what is left", capUSD: 10, perRun: 0.5, want: 0.5},
+		{name: "no per-run cap", capUSD: 1, want: 0.75},
+		{name: "no blueprint cap", perRun: 2, want: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, st, runner, rec := newControllerWithRunCap(t, tt.perRun, artifactRun("# Need"))
+			ctx := context.Background()
+			in := claudeCodeInput(tt.capUSD)
+
+			if tt.noPrice {
+				in.Price = nil
+			}
+
+			require.NoError(t, c.Start(ctx, in))
+			// A responder's spend counts in the ledger and leaves intake's
+			// floor at its minimum.
+			ranBefore(t, st, store.RunKindResponder, "intake", store.RunDone, 0.25)
+
+			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+			c.Wait("BP1")
+
+			require.Equal(t, 1, runner.calls(), "the run starts")
+			assert.InDelta(t, tt.want, runner.input(0).MaxCostUSD, 1e-9)
+			assert.False(t, rec.has(EventError))
+		})
+	}
+}
+
+func TestClaudeCode_ACapChangeMidRunLeavesTheRunsCap(t *testing.T) {
+	tests := []struct {
+		name   string
+		capUSD float64
+		value  string
+		// runCap is the cap the run started under, which its budget stop
+		// reaches.
+		runCap  float64
+		capStop bool
+	}{
+		{name: "a raise: the stop at what was left is a cap stop", capUSD: 1, value: "4", runCap: 1, capStop: true},
+		{name: "a lower cap: the stop at the per-run cap is not", capUSD: 4, value: "0.5", runCap: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			started, held := make(chan struct{}), make(chan struct{})
+
+			c, st, runner, rec := newController(t, func(_ context.Context, in stage.Input) (stage.Output, error) {
+				close(started)
+				<-held
+
+				// Claude Code stops at its budget and reports what it spent.
+				return stage.Output{Result: harness.Result{Reason: "max_cost", TotalCostUSD: in.MaxCostUSD}}, errors.New("stage intake: no artifact")
+			})
+			release := closer(t, held)
+
+			ctx := context.Background()
+			require.NoError(t, c.Start(ctx, claudeCodeInput(tt.capUSD)))
+			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+			signalled(t, started)
+			require.NoError(t, c.SetCap(ctx, "BP1", tt.value, "m2"))
+
+			v, err := c.View(ctx, "BP1")
+			require.NoError(t, err)
+			assert.InDelta(t, tt.runCap, v.Cost.RunCapUSD, 1e-9, "the run in flight keeps the cap it started under")
+
+			release()
+			c.Wait("BP1")
+
+			assert.InDelta(t, tt.runCap, runner.input(0).MaxCostUSD, 1e-9)
+
+			ev, ok := rec.first(EventError)
+			require.True(t, ok)
+			assert.InDelta(t, tt.runCap, ev.Payload["run_cap_usd"], 1e-9)
+
+			if !tt.capStop {
+				assert.Empty(t, capStops(t, st))
+				assert.NotContains(t, ev.Payload, "cap")
+
+				return
+			}
+
+			assert.Equal(t, []string{"intake"}, capStops(t, st))
+			assert.InDelta(t, tt.capUSD, ev.Payload["cap_usd"], 1e-9, "the cap the run started under")
+		})
+	}
+}
+
+func TestClaudeCode_ARaiseResumesABudgetStopAtWhatWasLeft(t *testing.T) {
+	var n atomic.Int32
+
+	c, st, runner, rec := newController(t, func(_ context.Context, in stage.Input) (stage.Output, error) {
+		if n.Add(1) == 1 {
+			return stage.Output{Result: harness.Result{Reason: "max_cost", TotalCostUSD: in.MaxCostUSD}}, errors.New("stage intake: no artifact")
+		}
+
+		return artifactOutput("# Need", in), nil
+	})
+	driveIn(t, c, claudeCodeInput(1))
+
+	require.Equal(t, []string{"intake"}, capStops(t, st))
+
+	ctx := context.Background()
+	require.NoError(t, c.SetCap(ctx, "BP1", "2.5", "m-raise"))
+	c.Wait("BP1")
+
+	require.Equal(t, 2, runner.calls(), "the stopped stage runs again")
+	assert.InDelta(t, 1.5, runner.input(1).MaxCostUSD, 1e-9, "what the raised cap leaves")
+	assert.Equal(t, "intake", onlyCap(t, rec).Payload["resumes"])
+
+	_, err := st.LatestArtifact(ctx, "BP1", "intake")
+	require.NoError(t, err)
+}
+
+func TestClaudeCode_APriceIsIgnored(t *testing.T) {
+	tests := []struct {
+		name  string
+		start func(t *testing.T, c *Controller)
+	}{
+		{
+			name: "sent at the start",
+			start: func(t *testing.T, c *Controller) {
+				t.Helper()
+				require.NoError(t, c.Start(context.Background(), claudeCodeInput(1)))
+			},
+		},
+		{
+			name: "stored on the blueprint from before",
+			start: func(t *testing.T, c *Controller) {
+				t.Helper()
+
+				ctx := context.Background()
+				require.NoError(t, c.Start(ctx, cappedInput(1)))
+				require.NoError(t, c.End(ctx, "BP1"))
+
+				reopen := claudeCodeInput(1)
+				reopen.Price = nil
+				require.NoError(t, c.Start(ctx, reopen))
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cutAt atomic.Int32
+
+			c, st, runner, rec := newController(t, func(ctx context.Context, in stage.Input) (stage.Output, error) {
+				// At the price the ten lines cost 2.00, past the 1 USD cap.
+				cutAt.Store(int32(spendFifths(ctx, in, 10)))
+
+				out := artifactOutput("# Need", in)
+				out.Result.PromptTokens, out.Result.CompletionTokens = fifths(10).PromptTokens, fifths(10).CompletionTokens
+				out.Result.TotalCostUSD = 0.3
+
+				return out, nil
+			})
+			tt.start(t, c)
+
+			ctx := context.Background()
+			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+			c.Wait("BP1")
+
+			assert.Zero(t, cutAt.Load(), "no in-flight cut")
+			assert.InDelta(t, 1.0, runner.input(0).MaxCostUSD, 1e-9, "the cap binds through the budget")
+			assert.False(t, rec.has(EventError))
+
+			runs, err := st.ListRuns(ctx, "BP1")
+			require.NoError(t, err)
+			require.Len(t, runs, 1)
+			assert.Equal(t, store.RunDone, runs[0].Status)
+			assert.InDelta(t, 0.3, runs[0].Usage.CostUSD, 1e-9, "the ledger has Claude Code's figure")
+		})
+	}
+}
+
+func TestClaudeCode_AUsageLineCountsItsReportedCostOnce(t *testing.T) {
+	started, held := make(chan struct{}), make(chan struct{})
+
+	c, _, _, _ := newController(t, func(_ context.Context, in stage.Input) (stage.Output, error) {
+		// Its tokens cost 0.20 at the price CM sent; Claude Code reports 0.05.
+		_, _ = in.Events.Write([]byte(`{"seq":1,"kind":"usage","data":{"prompt_tokens":100000,"completion_tokens":10000,"cost_usd":0.05}}` + "\n"))
+
+		close(started)
+		<-held
+
+		out := artifactOutput("# Need", in)
+		out.Result.TotalCostUSD = 0.05
+
+		return out, nil
+	})
+	release := closer(t, held)
+
+	ctx := context.Background()
+	require.NoError(t, c.Start(ctx, claudeCodeInput(1)))
+	require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+	signalled(t, started)
+
+	v, err := c.View(ctx, "BP1")
+	require.NoError(t, err)
+	assert.InDelta(t, 0.05, v.Cost.RunSpentUSD, 1e-9, "the run in flight")
+	assert.InDelta(t, 0.05, v.Cost.SpentUSD, 1e-9, "the blueprint")
+
+	release()
+	c.Wait("BP1")
+
+	v, err = c.View(ctx, "BP1")
+	require.NoError(t, err)
+	assert.InDelta(t, 0.05, v.Cost.SpentUSD, 1e-9, "the ended run in the ledger")
 }
 
 func TestRun_CostIsPricedFromTokensWhenTheEndpointReportsNone(t *testing.T) {
@@ -1640,22 +1891,6 @@ func TestMessage_NeedRefusedWhenTheCapIsSpent(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrNotFound, "a refused need is not stored as a version")
 }
 
-func TestMessage_CappedWithoutPriceStoresNoNeed(t *testing.T) {
-	c, st, runner, rec := newController(t, artifactRun("# Need"))
-	ctx := context.Background()
-	in := startInput("BP1")
-	in.CostCapUSD = 1
-	require.NoError(t, c.Start(ctx, in))
-	require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
-	c.Wait("BP1")
-
-	assert.Equal(t, 0, runner.calls())
-	assert.True(t, rec.has(EventError))
-
-	_, err := st.LatestArtifact(ctx, "BP1", needStage)
-	assert.ErrorIs(t, err, store.ErrNotFound)
-}
-
 func TestRunError_IsRecorded(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1739,18 +1974,22 @@ func TestRunError_IsRecorded(t *testing.T) {
 }
 
 func TestRun_PersonaOverrideIsUnpriced(t *testing.T) {
+	// The per-run cap is 2 USD and the blueprint's 1, so a harness cap of 1
+	// is the blueprint cap binding the run.
 	tests := []struct {
-		name      string
-		override  string
-		capUSD    float64
-		wantRun   bool
-		wantModel string
-		wantCost  float64
-		priced    bool
+		name       string
+		override   string
+		capUSD     float64
+		claudeCode bool
+		wantModel  string
+		wantCost   float64
+		wantMaxUSD float64
+		priced     bool
 	}{
-		{name: "capped blueprint refuses an overridden persona", override: "po/model", capUSD: 10},
-		{name: "uncapped blueprint runs it unpriced", override: "po/model", wantRun: true, wantModel: "po/model", wantCost: 0.05},
-		{name: "an override naming the session model keeps its price", override: "session/model", capUSD: 10, wantRun: true, wantModel: "session/model", wantCost: 0.20, priced: true},
+		{name: "a capped blueprint runs it unpriced, the blueprint cap unbound", override: "po/model", capUSD: 1, wantModel: "po/model", wantCost: 0.05, wantMaxUSD: 2},
+		{name: "an uncapped blueprint runs it unpriced", override: "po/model", wantModel: "po/model", wantCost: 0.05, wantMaxUSD: 2},
+		{name: "an override naming the session model keeps its price", override: "session/model", capUSD: 1, wantModel: "session/model", wantCost: 0.20, wantMaxUSD: 2, priced: true},
+		{name: "on Claude Code the blueprint cap binds it", override: "anthropic/claude-opus-5.5", capUSD: 1, claudeCode: true, wantModel: "claude-opus-5-5", wantCost: 0.05, wantMaxUSD: 1},
 	}
 
 	for _, tt := range tests {
@@ -1768,31 +2007,23 @@ func TestRun_PersonaOverrideIsUnpriced(t *testing.T) {
 			in := startInput("BP1")
 			in.Price = testPrice()
 			in.CostCapUSD = tt.capUSD
+
+			if tt.claudeCode {
+				in = claudeCodeInput(tt.capUSD)
+			}
+
 			require.NoError(t, c.Start(ctx, in))
 			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
 			c.Wait("BP1")
 
+			assert.False(t, rec.has(EventError))
+
 			runs, err := st.ListRuns(ctx, "BP1")
 			require.NoError(t, err)
-
-			if !tt.wantRun {
-				assert.Equal(t, 0, runner.calls())
-				assert.Empty(t, runs)
-
-				ev, ok := rec.first(EventError)
-				require.True(t, ok)
-				assert.Contains(t, ev.Payload["message"], tt.override, "the refusal names the model")
-
-				bp, err := st.GetBlueprint(ctx, "BP1")
-				require.NoError(t, err)
-				assert.Equal(t, string(StateIdle), bp.State)
-
-				return
-			}
-
 			require.Len(t, runs, 1)
 			assert.Equal(t, tt.wantModel, runs[0].Model)
 			assert.InDelta(t, tt.wantCost, runs[0].Usage.CostUSD, 1e-9)
+			assert.InDelta(t, tt.wantMaxUSD, runner.input(0).MaxCostUSD, 1e-9)
 
 			ended, ok := rec.first(EventStageEnded)
 			require.True(t, ok)
@@ -2220,68 +2451,76 @@ func TestShutdown_StoresTheHarnessLinesOfARunThatCompleted(t *testing.T) {
 	assert.True(t, trailing, "the completed run's trailing harness line is audited")
 }
 
-func TestStart_AllZeroPriceIsNoPrice(t *testing.T) {
-	zero := func() *protocol.ModelPrice { return &protocol.ModelPrice{} }
+func TestStart_AnAllZeroPriceIsAFreeModelsPrice(t *testing.T) {
+	// The blueprint cap is 1 USD and the per-run cap 2, so a run cap of 1 is
+	// the blueprint cap binding the run.
+	tests := []struct {
+		name       string
+		price      *protocol.ModelPrice
+		priced     bool
+		wantRunCap float64
+	}{
+		{name: "an all-zero price meters $0 under the blueprint cap", price: &protocol.ModelPrice{}, priced: true, wantRunCap: 1},
+		{name: "no price runs unpriced under the per-run cap", priced: false, wantRunCap: 2},
+	}
 
-	t.Run("capped is refused and stores no price", func(t *testing.T) {
-		c, st, runner, rec := newController(t, artifactRun("# Need"))
-		ctx := context.Background()
-		in := startInput("BP1")
-		in.CostCapUSD = 1
-		in.Price = zero()
-		require.NoError(t, c.Start(ctx, in))
-		require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
-		c.Wait("BP1")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			started, held := make(chan struct{}), make(chan struct{})
 
-		assert.Equal(t, 0, runner.calls())
-		assert.True(t, rec.has(EventError))
+			c, st, runner, rec := newController(t, func(_ context.Context, in stage.Input) (stage.Output, error) {
+				// Its tokens cost 0.20 at testPrice; the endpoint reports nothing.
+				_, _ = in.Events.Write([]byte(fifthLine))
 
-		bp, err := st.GetBlueprint(ctx, "BP1")
-		require.NoError(t, err)
-		assert.Equal(t, string(StateIdle), bp.State)
-		assert.Nil(t, bp.Price)
-	})
+				close(started)
+				<-held
 
-	t.Run("uncapped runs unpriced", func(t *testing.T) {
-		c, st, runner, rec := newController(t, artifactRun("# Need"))
-		ctx := context.Background()
-		in := startInput("BP1")
-		in.Price = zero()
-		require.NoError(t, c.Start(ctx, in))
+				out := artifactOutput("# Need", in)
+				out.Result = fifths(1)
+				out.Result.Completed, out.Result.Reason = true, "done"
 
-		created, ok := rec.first(EventCreated)
-		require.True(t, ok)
-		assert.Equal(t, false, created.Payload["priced"])
+				return out, nil
+			})
+			release := closer(t, held)
 
-		require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
-		c.Wait("BP1")
+			ctx := context.Background()
+			in := startInput("BP1")
+			in.CostCapUSD = 1
+			in.Price = tt.price
+			require.NoError(t, c.Start(ctx, in))
+			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+			signalled(t, started)
 
-		require.Equal(t, 1, runner.calls())
+			v, err := c.View(ctx, "BP1")
+			require.NoError(t, err)
+			assert.Zero(t, v.Cost.RunSpentUSD, "the run in flight")
+			assert.InDelta(t, tt.wantRunCap, v.Cost.RunCapUSD, 1e-9)
+			assert.Equal(t, tt.priced, v.Cost.Priced)
 
-		ended, ok := rec.first(EventStageEnded)
-		require.True(t, ok)
-		assert.Equal(t, false, ended.Payload["priced"])
+			release()
+			c.Wait("BP1")
 
-		bp, err := st.GetBlueprint(ctx, "BP1")
-		require.NoError(t, err)
-		assert.Nil(t, bp.Price)
-	})
+			require.Equal(t, 1, runner.calls(), "the capped run is accepted")
+			assert.False(t, rec.has(EventError))
+			assert.InDelta(t, 2.0, runner.input(0).MaxCostUSD, 1e-9, "the harness gets the per-run cap")
 
-	t.Run("one non-zero rate is still priced", func(t *testing.T) {
-		c, st, _, rec := newController(t, artifactRun("# Need"))
-		ctx := context.Background()
-		in := startInput("BP1")
-		in.Price = &protocol.ModelPrice{CompletionUSDPerMTok: 10}
-		require.NoError(t, c.Start(ctx, in))
+			spent, err := st.BlueprintCost(ctx, "BP1")
+			require.NoError(t, err)
+			assert.Zero(t, spent, "the ledger")
 
-		created, ok := rec.first(EventCreated)
-		require.True(t, ok)
-		assert.Equal(t, true, created.Payload["priced"])
+			created, ok := rec.first(EventCreated)
+			require.True(t, ok)
+			assert.Equal(t, tt.priced, created.Payload["priced"])
 
-		bp, err := st.GetBlueprint(ctx, "BP1")
-		require.NoError(t, err)
-		assert.NotNil(t, bp.Price)
-	})
+			ended, ok := rec.first(EventStageEnded)
+			require.True(t, ok)
+			assert.Equal(t, tt.priced, ended.Payload["priced"])
+
+			bp, err := st.GetBlueprint(ctx, "BP1")
+			require.NoError(t, err)
+			assert.Equal(t, tt.price, bp.Price, "the stored price")
+		})
+	}
 }
 
 func TestStart_TheReviewerRunsInTheSessionWindow(t *testing.T) {
@@ -2311,7 +2550,7 @@ func TestStart_ReopenWithoutAPriceKeepsTheCreationPrice(t *testing.T) {
 		wantCost    float64
 	}{
 		{name: "same model keeps the price it was created with", reopenModel: "session/model", wantPriced: true, wantCost: 0.20},
-		{name: "an all-zero price is no price", reopenModel: "session/model", reopenPrice: &protocol.ModelPrice{}, wantPriced: true, wantCost: 0.20},
+		{name: "an all-zero price is a free model's price", reopenModel: "session/model", reopenPrice: &protocol.ModelPrice{}, wantPriced: true, wantCost: 0},
 		{name: "another model runs unpriced", reopenModel: "other/model", wantCost: 0},
 		{
 			name: "a new price on the same model wins", reopenModel: "session/model", wantPriced: true, wantCost: 0.40,
@@ -2829,14 +3068,16 @@ func TestModelForClaudeCode(t *testing.T) {
 		want     runModel
 		model    string // session model; empty is "session/model"
 	}{
-		{"maps to the session model", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", price: testPrice(), window: 1000}, "claude-opus-5-5"},
-		{"anthropic slug", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", override: true}, ""},
-		{"fable slug", "claude_code", "anthropic/claude-fable-5.2", runModel{name: "claude-fable-5-2", override: true}, ""},
-		{"bare id", "claude_code", "claude-haiku-5-5", runModel{name: "claude-haiku-5-5", override: true}, ""},
-		{"id no catalog lists yet", "claude_code", "claude-opus-6", runModel{name: "claude-opus-6", override: true}, ""},
-		{"not a claude model", "claude_code", "openai/gpt-5.5", runModel{name: "session/model", price: testPrice(), window: 1000}, ""},
-		{"bare non-claude id", "claude_code", "gpt-5", runModel{name: "session/model", price: testPrice(), window: 1000}, ""},
-		{"endpoint mode unchanged", "openrouter", "openai/gpt-5.5", runModel{name: "openai/gpt-5.5", override: true}, ""},
+		{"maps to the session model", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", price: testPrice(), window: 1000, claudeCode: true}, "claude-opus-5-5"},
+		{"anthropic slug", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", claudeCode: true}, ""},
+		{"fable slug", "claude_code", "anthropic/claude-fable-5.2", runModel{name: "claude-fable-5-2", claudeCode: true}, ""},
+		{"bare id", "claude_code", "claude-haiku-5-5", runModel{name: "claude-haiku-5-5", claudeCode: true}, ""},
+		{"id no catalog lists yet", "claude_code", "claude-opus-6", runModel{name: "claude-opus-6", claudeCode: true}, ""},
+		{"not a claude model", "claude_code", "openai/gpt-5.5", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
+		{"bare non-claude id", "claude_code", "gpt-5", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
+		{"no override", "claude_code", "", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
+		{"endpoint mode unchanged", "openrouter", "openai/gpt-5.5", runModel{name: "openai/gpt-5.5"}, ""},
+		{"endpoint mode without an override", "openrouter", "", runModel{name: "session/model", price: testPrice(), window: 1000}, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

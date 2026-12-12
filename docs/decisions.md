@@ -583,3 +583,14 @@ HEAD.
 - `make test` never calls a live model, and store tests prove the
   append-only tables refuse an update or a delete. Why: tests stay
   deterministic, and the append-only invariant has proof.
+- On a claude_code run the architect uses no price, neither one ContextMatrix
+  sends nor one the blueprint stored. The blueprint cap binds through the
+  run's Claude Code budget, the smaller of `max_run_cost_usd` and what the cap
+  leaves when the run starts, which the run's `claude` processes share; the
+  ledger takes Claude Code's own figure, and the in-flight meter stays idle.
+  Why: Claude Code enforces its own budget per process and reports a
+  per-process cost; metering a price on top would count the cost twice and
+  could cut a run with a false cost stop.
+- An all-zero price is a free model's price, metered at $0; only a missing
+  price is none. Why: ContextMatrix sends a free model's published price as
+  zeros and a model it has no price for without one.

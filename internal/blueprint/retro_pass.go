@@ -445,10 +445,6 @@ func (c *Controller) settleAfterPass(ctx context.Context, id string) {
 // short. cap and continue resume no pass, so it says to reply retrospective
 // again.
 func retroCapText(stop *capStop) string {
-	if stop.unpriced != "" {
-		return strings.TrimSuffix(stop.unpriced, ".") + ". Then reply `retrospective` again."
-	}
-
 	text := "The " + stop.shortfall() + "; the retrospective stopped."
 
 	switch {

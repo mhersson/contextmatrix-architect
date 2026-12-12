@@ -867,6 +867,39 @@ func TestSetCap_ARaiseReachesTheReviewInFlight(t *testing.T) {
 	assert.True(t, rec.has(EventGate))
 }
 
+func TestSetCap_AClaudeCodeReviewInFlightKeepsTheCapItStartedUnder(t *testing.T) {
+	started, held := make(chan struct{}), make(chan struct{})
+
+	var once sync.Once
+
+	script := gatedScript()
+	script["shape.review"] = func(_ context.Context, in stage.Input) (stage.Output, error) {
+		once.Do(func() { close(started) })
+		<-held
+
+		// Claude Code stops at its budget and reports what it spent.
+		return stage.Output{Result: harness.Result{Reason: "max_cost", TotalCostUSD: in.MaxCostUSD}}, errors.New("stage shape.review: no artifact")
+	}
+
+	c, st, runner, rec := newGated(t, script)
+	release := closer(t, held)
+
+	ctx := context.Background()
+	require.NoError(t, c.Start(ctx, claudeCodeInput(1)))
+	require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+	signalled(t, started)
+	require.NoError(t, c.SetCap(ctx, "BP1", "4", "m2"))
+	release()
+	c.Wait("BP1")
+
+	assert.InDelta(t, 1.0, inputsOf(runner, "shape.review")[0].MaxCostUSD, 1e-9, "what the cap left as the review started")
+	assert.Equal(t, []string{"shape"}, capStops(t, st), "its stop at that budget is a cap stop")
+
+	ev, ok := rec.first(EventError)
+	require.True(t, ok)
+	assert.InDelta(t, 1.0, ev.Payload["cap_usd"], 1e-9, "the cap the review started under")
+}
+
 func TestSetCap_ARunCutShortAfterAChangeNamesTheCapItStartedUnder(t *testing.T) {
 	started, held := make(chan struct{}), make(chan struct{})
 

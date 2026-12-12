@@ -49,7 +49,7 @@ func (c *Controller) runSide(ctx context.Context, r *run, sess *session, bp stor
 	m := c.modelFor(sess, s.persona)
 	stopsStage := s.kind != store.RunKindResponder
 
-	b, err := c.runCap(bg, bp, s.kind, s.stage, m)
+	b, err := c.runCap(bg, bp, s.kind, s.stage)
 	if err != nil {
 		return stage.Output{}, err
 	}
@@ -72,9 +72,8 @@ func (c *Controller) runSide(ctx context.Context, r *run, sess *session, bp stor
 		return stage.Output{}, refusal{reason: reason}
 	}
 
-	// An unpriced run has no sink to bind a cap change.
 	lim := runLimit{perRunUSD: c.opts.MaxRunCostUSD, baseUSD: b.baseUSD, parent: s.parent}
-	if m.price != nil {
+	if m.bindsCap() {
 		lim.blueprint = c.capOf(bp.ID)
 	}
 
@@ -115,7 +114,7 @@ func (c *Controller) runSide(ctx context.Context, r *run, sess *session, bp stor
 	in.Secrets = sess.secrets()
 	sink := &harnessSink{
 		audit: au, id: bp.ID, runID: runID, canceled: runCtx.Done(),
-		price: m.price, limit: lim, stop: stop, flight: f,
+		price: m.price, limit: f.limit, stop: stop, flight: f,
 	}
 	in.Events = sink
 

@@ -74,12 +74,20 @@ otherwise. What you see differs a little:
 
 - **Drafts stream as before.** An artifact's draft fills in on the sheet while
   the stage writes it.
-- **The cost is an estimate.** The subscription is not billed per token.
-  Each run's cost is the higher of Claude Code's list-price estimate for its
-  tokens and ContextMatrix's price for them, when it has one. That figure is
-  what the panel, the scale bar and the [cost cap](reference.md#the-cost-cap)
-  count. The panel says "cost" when ContextMatrix has a price for the model
-  and "reported cost" when it does not.
+- **The cost is Claude Code's own figure.** The subscription is not billed
+  per token. Each run's cost is what Claude Code reports for it, its estimate
+  at API list prices, not money billed; no price from ContextMatrix is used.
+  That figure is what the panel, the scale bar and the
+  [cost cap](reference.md#the-cost-cap) count, and Claude Code enforces the
+  cap itself: each run gets what the cap leaves when it starts, or the
+  architect's per-run limit if that is lower, as its Claude Code budget. So
+  the cost on the scale bar moves when a run ends, and a cap change applies
+  from the next run. A run that `abort` or End session cuts short counts
+  only what its finished `claude` processes cost, and a run a restart cut
+  short counts $0. An AI responder is a `claude` process of its own, outside
+  the budget of the run that asked, so two runs at once can together pass
+  what the blueprint had left. The panel calls every run's cost "reported
+  cost".
 - **A usage limit stops the stage.** The panel names the limit when it is the
   5-hour or a weekly one, and the time it resets when Claude Code says it; the
   blueprint stays idle. Reply `continue` after the reset and the stage runs

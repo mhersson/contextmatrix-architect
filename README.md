@@ -112,7 +112,8 @@ goes through `claude -p` on the operator's Claude subscription instead of an
 API endpoint. The session carries the OAuth token, which stays in memory.
 `serve` logs the `claude` version at start and warns when it is not the tested
 one; a `claude_code` session is refused when no `claude` can run or the token
-is missing. The cost counted is an estimate, never a per-token bill, and a
+is missing. The cost counted is Claude Code's own estimate, never a
+per-token bill, and the cost caps bind through Claude Code's budget; a
 usage limit stops the stage, and `continue` after the reset runs it again.
 Claude Code's effort is ContextMatrix's `claude_code.effort`, sent with each
 session; `reasoning_effort` applies to API endpoints only. The config keys and
@@ -146,15 +147,24 @@ repository is not built yet.
 
 ## Cost caps
 
-CM sends the session model's price with every blueprint start, resolved from
-its `token_costs` and model catalog. The architect prices every run's tokens
-with it, so `max_run_cost_usd` and a blueprint's cost cap bind on any
-endpoint, and a run is stopped within one model call of passing its cap. A
-model CM cannot price arrives without a price: an uncapped blueprint still
-runs and counts only the endpoint's reported cost (`max_turns` still bounds
-every run), a capped one refuses to run until a priced model is chosen or the cap is
-lifted with `cap off`. A per-persona override in `models`
-names a model CM did not price, so its runs are unpriced the same way.
+On an endpoint, CM sends the session model's price with every blueprint
+start when it has one. The architect prices every run's tokens with it, so
+`max_run_cost_usd` and a blueprint's cost cap bind, and a run is stopped
+within one model call of passing its cap. A model CM has no price for
+arrives without one, and an uncapped and a capped blueprint both run: each
+run counts only the endpoint's reported cost, `max_run_cost_usd` binds on
+that cost and `max_turns` bounds the run, and the blueprint cap cannot stop
+a run, only keep the next one from starting once it is used up. CM prices
+only the session model, so a per-persona override in `models` runs unpriced
+the same way.
+
+On Claude Code no price is used, even when CM sends one. Each run's cost is
+Claude Code's own figure, and both caps bind through Claude Code itself: a
+run's `claude` processes share one Claude Code budget (`--max-budget-usd`),
+the smaller of `max_run_cost_usd` and what the blueprint cap leaves when the
+run starts. So the spend moves per run, and a cap change applies from the
+next run.
+
 `max_run_cost_usd: 0` disables the per-run cap; `max_turns` still bounds every
 run, and a blueprint's own cap still applies.
 

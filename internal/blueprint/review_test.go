@@ -1465,15 +1465,18 @@ func TestReview_TheBlueprintCapStopsTheReview(t *testing.T) {
 	}
 
 	tests := []struct {
-		name    string
-		capUSD  float64
-		review  func(context.Context, stage.Input) (stage.Output, error)
-		reviews int
-		capStop bool
+		name       string
+		capUSD     float64
+		claudeCode bool
+		review     func(context.Context, stage.Input) (stage.Output, error)
+		reviews    int
+		capStop    bool
 	}{
 		{name: "less than the floor left refuses the review", capUSD: 1, review: reviews(5), capStop: true},
 		{name: "what the blueprint had left bound the review", capUSD: 2, review: maxCost(1.1), reviews: 1, capStop: true},
 		{name: "the per-run cap bound the review", capUSD: 10, review: maxCost(2.1), reviews: 1},
+		{name: "on Claude Code what the blueprint had left bound the review", capUSD: 2, claudeCode: true, review: maxCost(1.1), reviews: 1, capStop: true},
+		{name: "on Claude Code the per-run cap bound the review", capUSD: 10, claudeCode: true, review: maxCost(2.1), reviews: 1},
 	}
 
 	for _, tt := range tests {
@@ -1494,6 +1497,11 @@ func TestReview_TheBlueprintCapStopsTheReview(t *testing.T) {
 			in := startInput("BP1")
 			in.CostCapUSD = tt.capUSD
 			in.Price = testPrice()
+
+			if tt.claudeCode {
+				in = claudeCodeInput(tt.capUSD)
+			}
+
 			require.NoError(t, c.Start(ctx, in))
 			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
 			c.Wait("BP1")
