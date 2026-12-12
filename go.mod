@@ -1,6 +1,6 @@
 module github.com/mhersson/contextmatrix-architect
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-git/go-git/v5 v5.19.2
@@ -14,10 +14,10 @@ require (
 	github.com/mhersson/contextmatrix-harness v0.29.0
 	github.com/mhersson/contextmatrix-protocol v0.47.0
 	github.com/mhersson/contextmatrix-vendorkit v0.1.4
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 )
@@ -63,7 +63,7 @@ require (
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

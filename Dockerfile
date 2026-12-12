@@ -1,4 +1,4 @@
-FROM golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS build
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /src
 # An empty state dir owned by the nonroot user, so a fresh volume mounted over
@@ -48,7 +48,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
       -o /contextmatrix-architect ./cmd/contextmatrix-architect
 
 # glibc base: the claude binary links libc; the Go binary stays static.
-FROM gcr.io/distroless/base-debian13:nonroot@sha256:7088bf1cdc94a65af4e0d5ad94518ed489a372dec1ece38ff4411c6c15fb5864
+FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75
 # The default state_dir is $XDG_STATE_HOME/contextmatrix-architect; this keeps
 # it on the volume below.
 ENV XDG_STATE_HOME=/var/lib
