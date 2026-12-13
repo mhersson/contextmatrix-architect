@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mhersson/contextmatrix-harness/events"
 	"github.com/mhersson/contextmatrix-harness/harness"
 	"github.com/mhersson/contextmatrix-harness/llm"
 	protocol "github.com/mhersson/contextmatrix-protocol"
@@ -870,6 +871,14 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 		`{"seq":3,"kind":"usage","data":{"cost_usd":0.15}}`,
 	}
 
+	// As Claude Code writes them: a per-call line carries no cost, and the
+	// closing line of a finished claude process carries what it cost.
+	claudeLines := []string{
+		`{"seq":1,"kind":"usage","data":{"prompt_tokens":100000,"completion_tokens":10000,"model":"session/model","cost_basis":"subscription"}}`,
+		`{"seq":2,"kind":"tool_call","data":{"name":"read"}}`,
+		`{"seq":3,"kind":"usage","data":{"prompt_tokens":0,"completion_tokens":0,"model":"session/model","cost_basis":"subscription","cost_usd":0.31}}`,
+	}
+
 	// Twice testPrice: the first line's tokens cost 0.40 USD.
 	double := &protocol.ModelPrice{PromptUSDPerMTok: 2, CompletionUSDPerMTok: 20}
 
@@ -878,6 +887,7 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 		bpModel    string // the model the blueprint was created on; "" is the session's
 		price      *protocol.ModelPrice
 		claudeCode bool
+		lines      []string // nil is lines
 		runModel   string
 		capUSD     float64
 		want       float64
@@ -902,6 +912,10 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 			name: "on Claude Code a run on the blueprint's model ignores its stored price", bpModel: "old/model", claudeCode: true,
 			runModel: "old/model", want: 0.20, reruns: true,
 		},
+		{
+			name: "on Claude Code a finished process's closing line counts once", price: double, claudeCode: true,
+			lines: claudeLines, runModel: "session/model", want: 0.31, reruns: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -923,7 +937,12 @@ func TestStart_AnInterruptedRunKeepsWhatItsUsageLinesSpent(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			for _, line := range lines {
+			runLines := lines
+			if tt.lines != nil {
+				runLines = tt.lines
+			}
+
+			for _, line := range runLines {
 				require.NoError(t, st.AppendEvent(ctx, store.Event{
 					Time: now, BlueprintID: "BP1", RunID: oldRun, Kind: EventHarness, Payload: []byte(line),
 				}))
@@ -1727,6 +1746,48 @@ func TestClaudeCode_APriceIsIgnored(t *testing.T) {
 	}
 }
 
+func TestClaudeCode_AProcessClosingCostCountsOnce(t *testing.T) {
+	const costUSD = 0.31
+
+	c, st, _, rec := newController(t, func(_ context.Context, in stage.Input) (stage.Output, error) {
+		// Lines as Claude Code's run reports them through the harness emitter:
+		// per-call usage without a cost, then the process's closing frame.
+		em := events.NewEmitter(nil, in.Events)
+		em.Emit(events.UsageKind, map[string]any{
+			"prompt_tokens": 100000, "completion_tokens": 10000, "cache_read_tokens": 0, "cache_creation_tokens": 0,
+			"model": "claude-opus-5-5", "cost_basis": protocol.CostBasisSubscription,
+		})
+		em.Emit(events.UsageKind, map[string]any{
+			"prompt_tokens": 0, "completion_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
+			"model": "claude-opus-5-5", "cost_basis": protocol.CostBasisSubscription, "cost_usd": costUSD,
+		})
+
+		out := artifactOutput("# Need", in)
+		out.Result.TotalCostUSD = costUSD
+		out.Result.PromptTokens, out.Result.CompletionTokens = 100000, 10000
+
+		return out, nil
+	})
+
+	ctx := context.Background()
+	require.NoError(t, c.Start(ctx, claudeCodeInput(1)))
+	require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+	c.Wait("BP1")
+
+	runs, err := st.ListRuns(ctx, "BP1")
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.InDelta(t, costUSD, runs[0].Usage.CostUSD, 1e-9, "the run's own total, not the frame and the total")
+
+	v, err := c.View(ctx, "BP1")
+	require.NoError(t, err)
+	assert.InDelta(t, costUSD, v.Cost.SpentUSD, 1e-9)
+
+	ended, ok := rec.first(EventStageEnded)
+	require.True(t, ok)
+	assert.InDelta(t, costUSD, ended.Payload["cost_usd"], 1e-9)
+}
+
 func TestPriced_SaysACapBindsTheRun(t *testing.T) {
 	noPrice := func(in StartInput) StartInput {
 		in.Price = nil
@@ -2057,6 +2118,7 @@ func TestRun_PersonaOverrideIsUnpriced(t *testing.T) {
 		{name: "an uncapped blueprint runs it unpriced", override: "po/model", wantModel: "po/model", wantCost: 0.05, wantMaxUSD: 2},
 		{name: "an override naming the session model keeps its price", override: "session/model", capUSD: 1, wantModel: "session/model", wantCost: 0.20, wantMaxUSD: 2, priced: true},
 		{name: "on Claude Code the blueprint cap binds it", override: "anthropic/claude-opus-5.5", capUSD: 1, claudeCode: true, wantModel: "claude-opus-5-5", wantCost: 0.05, wantMaxUSD: 1, priced: true},
+		{name: "on Claude Code an alias override runs under the cap", override: "opus", capUSD: 1, claudeCode: true, wantModel: "opus", wantCost: 0.05, wantMaxUSD: 1, priced: true},
 	}
 
 	for _, tt := range tests {
@@ -3143,6 +3205,9 @@ func TestModelForClaudeCode(t *testing.T) {
 		{"not a claude model", "claude_code", "openai/gpt-5.5", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
 		{"bare non-claude id", "claude_code", "gpt-5", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
 		{"no override", "claude_code", "", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
+		{"an alias", "claude_code", "opus", runModel{name: "opus", claudeCode: true}, ""},
+		{"an alias that is the session model", "claude_code", "sonnet", runModel{name: "sonnet", price: testPrice(), window: 1000, claudeCode: true}, "sonnet"},
+		{"an upper-case alias is no alias", "claude_code", "Opus", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
 		{"endpoint mode unchanged", "openrouter", "openai/gpt-5.5", runModel{name: "openai/gpt-5.5"}, ""},
 		{"endpoint mode without an override", "openrouter", "", runModel{name: "session/model", price: testPrice(), window: 1000}, ""},
 	}

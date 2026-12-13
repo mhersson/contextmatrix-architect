@@ -81,10 +81,10 @@ otherwise. What you see differs a little:
   [cost cap](reference.md#the-cost-cap) count, and Claude Code enforces the
   cap itself: each run gets what the cap leaves when it starts, or the
   architect's per-run limit if that is lower, as its Claude Code budget. So
-  the cost on the scale bar moves when a run ends, and a cap change applies
-  from the next run. A run that `abort` or End session cuts short counts
-  only what its finished `claude` processes cost, and a run a restart cut
-  short counts $0. An AI responder is a `claude` process of its own, outside
+  the cost on the scale bar moves as each of a run's `claude` processes
+  ends, and a cap change applies from the next run. A run that `abort`, End
+  session or a restart cuts short counts what its finished `claude`
+  processes cost. An AI responder is a `claude` process of its own, outside
   the budget of the run that asked, so two runs at once can together pass
   what the blueprint had left. The panel labels a run's cost "cost".
 - **A usage limit stops the stage.** The panel names the limit when it is the

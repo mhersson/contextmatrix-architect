@@ -587,7 +587,8 @@ HEAD.
   sends nor one the blueprint stored. The blueprint cap binds through the
   run's Claude Code budget, the smaller of `max_run_cost_usd` and what the cap
   leaves when the run starts, which the run's `claude` processes share; the
-  ledger takes Claude Code's own figure, and the in-flight meter stays idle.
+  ledger takes Claude Code's own figure, and the in-flight cost cut stays
+  idle: the sink meters only priced runs.
   Why: Claude Code enforces its own budget per process and reports a
   per-process cost; metering a price on top would count the cost twice and
   could cut a run with a false cost stop.

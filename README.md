@@ -162,8 +162,8 @@ On Claude Code no price is used, even when CM sends one. Each run's cost is
 Claude Code's own figure, and both caps bind through Claude Code itself: a
 run's `claude` processes share one Claude Code budget (`--max-budget-usd`),
 the smaller of `max_run_cost_usd` and what the blueprint cap leaves when the
-run starts. So the spend moves per run, and a cap change applies from the
-next run.
+run starts. So the spend moves as each `claude` process ends, and a cap
+change applies from the next run.
 
 `max_run_cost_usd: 0` disables the per-run cap; `max_turns` still bounds every
 run, and a blueprint's own cap still applies.

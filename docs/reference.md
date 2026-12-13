@@ -322,9 +322,9 @@ How it behaves:
 - In Claude Code subscription mode Claude Code enforces the cap: a run starts
   with what the cap leaves, or the per-run limit if that is lower, as its
   Claude Code budget and keeps it, so a cap change applies from the next run,
-  and the cost on the scale bar moves when a run ends. A run that `abort` or
-  End session cuts short counts only what its finished `claude` processes
-  cost, and a run a restart cut short counts $0. An AI responder runs
+  and the cost on the scale bar moves as each of a run's `claude` processes
+  ends. A run that `abort`, End session or a restart cuts short counts what
+  its finished `claude` processes cost. An AI responder runs
   outside the budget of the run that asked, so the two together can pass
   what the cap left. See [Claude Code subscription
   mode](guide.md#claude-code-subscription-mode).
@@ -558,18 +558,21 @@ particular role. ContextMatrix prices only the blueprint's model, so outside
 Claude Code subscription mode a role with a model of its own runs unpriced,
 and the cost cap cannot stop its runs while they work.
 
-In Claude Code subscription mode the model is a Claude Code model ID, such as
-`claude-sonnet-5-5`. A per-role override in `models` is written as an
-Anthropic slug (`anthropic/claude-opus-5.5`) or a Claude Code ID, and becomes
-the Claude Code ID (`claude-opus-5-5`). The architect has no list of the
-models Claude Code serves, so it keeps every override that maps to a Claude
-Code ID, and one that Claude Code or the subscription does not accept fails
-that role's runs. Under `claude -p`, Fable can spend paid usage credits
-without asking. An override equal to the blueprint's model
-changes nothing. One that maps to no Claude Code ID (`openai/gpt-5.5`, for
-example) is ignored with a warning in the log, and the blueprint's model runs
-that role. A kept override's runs are bound by the cost cap like every run in
-this mode.
+In Claude Code subscription mode the model is a Claude Code alias (`opus`,
+`sonnet`, `haiku` or `fable`) or a Claude Code model ID, such as
+`claude-sonnet-5-5`. A per-role override in `models` is written as one of
+those aliases, which stays as it is, or as an Anthropic slug
+(`anthropic/claude-opus-5.5`) or a Claude Code ID, which becomes the Claude
+Code ID (`claude-opus-5-5`). Only a bare, lower-case alias counts as one.
+The architect has no list of the models Claude Code serves, so it keeps every
+alias and every override that maps to a Claude Code ID, and one that Claude
+Code or the subscription does not accept fails that role's runs. Under
+`claude -p`, Fable can spend paid usage credits without asking. An override
+that is, or maps to, the blueprint's model changes nothing. One that is
+neither an alias nor maps to a Claude Code ID (`openai/gpt-5.5` or `Opus`,
+for example) is ignored with a warning in the log, and the blueprint's model
+runs that role. A kept override's runs are bound by the cost cap like every
+run in this mode.
 
 ## The sheet's marks
 
