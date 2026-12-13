@@ -236,9 +236,15 @@ func (s *session) claudeCode() bool {
 }
 
 // ownModel is a run on the session's own model, as modelFor resolves one
-// without an override.
+// without an override. A Claude Code run never carries a price: one would
+// turn the meter back on over Claude Code's own figure.
 func (s *session) ownModel() runModel {
-	return runModel{name: s.model, price: s.price, window: s.window, claudeCode: s.claudeCode()}
+	m := runModel{name: s.model, window: s.window, claudeCode: s.claudeCode()}
+	if !m.claudeCode {
+		m.price = s.price
+	}
+
+	return m
 }
 
 // run holds a blueprint's run slot: a run in flight, or a caller deciding

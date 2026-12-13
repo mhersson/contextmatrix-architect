@@ -295,6 +295,49 @@ func TestResponder_SpendsFromTheAskingRunsCap(t *testing.T) {
 	assert.Equal(t, "max_cost", runs[0].Reason)
 }
 
+func TestResponder_OnClaudeCodeSpendsOutsideTheAskingRunsBudget(t *testing.T) {
+	got := make(chan error, 1)
+
+	script := happyScript()
+	script["intake"] = func(ctx context.Context, in stage.Input) (stage.Output, error) {
+		// What the asking run reported spending before it asked.
+		_, _ = in.Events.Write([]byte(`{"seq":1,"kind":"usage","data":{"cost_basis":"subscription","cost_usd":1}}` + "\n"))
+
+		return askingIntake(got)(ctx, in)
+	}
+	script["intake.responder"] = returns("# Answer", map[string]any{"answer": "helm", "reasoning": "r", "grounded": true})
+
+	c, st, runner, rec, _ := newPipeline(t, script)
+	ctx := context.Background()
+
+	in := claudeCodeInput(1.5)
+	in.Mode = protocol.ArchitectModeAuto
+
+	require.NoError(t, c.Start(ctx, in))
+	// The ledger holds 0.25; the per-run cap is 2 USD.
+	ranBefore(t, st, store.RunKindResponder, "intake", store.RunDone, 0.25)
+	require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+	c.Wait("BP1")
+
+	require.NoError(t, <-got)
+
+	responders := inputsOf(runner, "intake.responder")
+	require.Len(t, responders, 1)
+	assert.InDelta(t, 1.25, responders[0].MaxCostUSD, 1e-9, "what the cap leaves of the ledger, the asking run's 1 USD not taken off")
+
+	var ends int
+
+	for _, e := range rec.all(EventStageEnded) {
+		if e.Payload["kind"] == store.RunKindResponder {
+			assert.Equal(t, true, e.Payload["priced"])
+
+			ends++
+		}
+	}
+
+	assert.Equal(t, 1, ends)
+}
+
 func TestResponder_NoBudgetLeftLeavesTheStageToDecide(t *testing.T) {
 	got := make(chan error, 1)
 

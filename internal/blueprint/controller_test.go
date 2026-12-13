@@ -2101,7 +2101,7 @@ func TestRunError_IsRecorded(t *testing.T) {
 	}
 }
 
-func TestRun_PersonaOverrideIsUnpriced(t *testing.T) {
+func TestRun_APersonaOverridesCostAndCap(t *testing.T) {
 	// The per-run cap is 2 USD and the blueprint's 1, so a harness cap of 1
 	// is the blueprint cap binding the run.
 	tests := []struct {
@@ -3197,17 +3197,17 @@ func TestModelForClaudeCode(t *testing.T) {
 		want     runModel
 		model    string // session model; empty is "session/model"
 	}{
-		{"maps to the session model", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", price: testPrice(), window: 1000, claudeCode: true}, "claude-opus-5-5"},
+		{"maps to the session model", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", window: 1000, claudeCode: true}, "claude-opus-5-5"},
 		{"anthropic slug", "claude_code", "anthropic/claude-opus-5.5", runModel{name: "claude-opus-5-5", claudeCode: true}, ""},
 		{"fable slug", "claude_code", "anthropic/claude-fable-5.2", runModel{name: "claude-fable-5-2", claudeCode: true}, ""},
 		{"bare id", "claude_code", "claude-haiku-5-5", runModel{name: "claude-haiku-5-5", claudeCode: true}, ""},
 		{"id no catalog lists yet", "claude_code", "claude-opus-6", runModel{name: "claude-opus-6", claudeCode: true}, ""},
-		{"not a claude model", "claude_code", "openai/gpt-5.5", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
-		{"bare non-claude id", "claude_code", "gpt-5", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
-		{"no override", "claude_code", "", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
+		{"not a claude model", "claude_code", "openai/gpt-5.5", runModel{name: "session/model", window: 1000, claudeCode: true}, ""},
+		{"bare non-claude id", "claude_code", "gpt-5", runModel{name: "session/model", window: 1000, claudeCode: true}, ""},
+		{"no override", "claude_code", "", runModel{name: "session/model", window: 1000, claudeCode: true}, ""},
 		{"an alias", "claude_code", "opus", runModel{name: "opus", claudeCode: true}, ""},
-		{"an alias that is the session model", "claude_code", "sonnet", runModel{name: "sonnet", price: testPrice(), window: 1000, claudeCode: true}, "sonnet"},
-		{"an upper-case alias is no alias", "claude_code", "Opus", runModel{name: "session/model", price: testPrice(), window: 1000, claudeCode: true}, ""},
+		{"an alias that is the session model", "claude_code", "sonnet", runModel{name: "sonnet", window: 1000, claudeCode: true}, "sonnet"},
+		{"an upper-case alias is no alias", "claude_code", "Opus", runModel{name: "session/model", window: 1000, claudeCode: true}, ""},
 		{"endpoint mode unchanged", "openrouter", "openai/gpt-5.5", runModel{name: "openai/gpt-5.5"}, ""},
 		{"endpoint mode without an override", "openrouter", "", runModel{name: "session/model", price: testPrice(), window: 1000}, ""},
 	}
