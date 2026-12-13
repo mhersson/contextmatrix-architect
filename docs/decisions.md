@@ -225,6 +225,39 @@ HEAD.
   when the tools return items. Why: without a provider each stage works as
   before once Intake's first read comes back empty.
 
+## Costs
+
+- On a claude_code run the architect uses no price, neither one ContextMatrix
+  sends nor one the blueprint stored. The blueprint cap binds through the
+  run's Claude Code budget, the smaller of `max_run_cost_usd` and what the cap
+  leaves when the run starts, which the run's `claude` processes share; the
+  ledger takes Claude Code's own figure, and the in-flight cost cut stays
+  idle: the sink meters only priced runs.
+  Why: Claude Code enforces its own budget per process and reports a
+  per-process cost; metering a price on top would count the cost twice and
+  could cut a run with a false cost stop.
+- An all-zero price is a free model's price, metered at $0; only a missing
+  price is none. Why: ContextMatrix sends a free model's published price as
+  zeros and a model it has no price for without one.
+- On an endpoint, a capped blueprint runs on a model ContextMatrix has no
+  price for, and so does a persona overridden with another model:
+  `max_run_cost_usd` binds each such run on the cost the endpoint reports,
+  and the blueprint cap refuses the next run once the ledger has spent it or
+  leaves less than the run's floor; those runs are reported unpriced. Why:
+  refusing them would block every model ContextMatrix cannot price, and the
+  ledger still bounds the blueprint between runs.
+- `priced`, on a run's end, the created event, the view, the board and the
+  closing summary, says the blueprint cap binds the runs it covers: every
+  Claude Code run, and an endpoint run with a price. Stored events keep the
+  flag they were written with. Why: the panel labels a cost by it, Claude
+  Code binds the cap without a price, and the event log is never rewritten.
+- A run the live cap cannot reach, unpriced or on Claude Code, keeps its
+  whole limit as read at start, and its cap-stop verdict is judged on that
+  read; a priced endpoint run's sink reads the live limit at every usage
+  line. Why: the harness cap or Claude Code budget of such a run was fixed at
+  start, so a mid-run change must not turn a stop at the old remainder into
+  a plain per-run stop, or the reverse.
+
 ## Card contract
 
 - A card is one deliverable sized for one pull request and at most two
@@ -583,15 +616,3 @@ HEAD.
 - `make test` never calls a live model, and store tests prove the
   append-only tables refuse an update or a delete. Why: tests stay
   deterministic, and the append-only invariant has proof.
-- On a claude_code run the architect uses no price, neither one ContextMatrix
-  sends nor one the blueprint stored. The blueprint cap binds through the
-  run's Claude Code budget, the smaller of `max_run_cost_usd` and what the cap
-  leaves when the run starts, which the run's `claude` processes share; the
-  ledger takes Claude Code's own figure, and the in-flight cost cut stays
-  idle: the sink meters only priced runs.
-  Why: Claude Code enforces its own budget per process and reports a
-  per-process cost; metering a price on top would count the cost twice and
-  could cut a run with a false cost stop.
-- An all-zero price is a free model's price, metered at $0; only a missing
-  price is none. Why: ContextMatrix sends a free model's published price as
-  zeros and a model it has no price for without one.

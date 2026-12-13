@@ -330,8 +330,9 @@ How it behaves:
   mode](guide.md#claude-code-subscription-mode).
 - Outside Claude Code subscription mode, a model ContextMatrix has no price
   for runs too, but the cap cannot stop its runs while they work: the
-  architect's own per-run limit bounds each one, and once the cap is used up
-  the next run does not start.
+  architect's own per-run limit bounds each one on the cost the endpoint
+  reports, and only its turn limit does when the endpoint reports none. Once
+  the cap is used up the next run does not start.
 - A run starts only if the cap leaves at least what such a run usually costs
   on this blueprint, and never less than $0.10.
 - If the cap leaves too little for the AI responder, the stage answers that
