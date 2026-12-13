@@ -91,7 +91,7 @@ func (c *Controller) runSide(ctx context.Context, r *run, sess *session, bp stor
 
 	f := &flight{
 		runID: runID, stage: s.stage, kind: s.kind, persona: s.persona, model: m.name,
-		round: s.round, startedAt: c.opts.Now().UTC(), price: m.price, limit: lim.kept(m.price != nil),
+		round: s.round, startedAt: c.opts.Now().UTC(), price: m.price, bindsCap: m.bindsCap(), limit: lim.kept(m.price != nil),
 	}
 	defer c.fly(bp.ID, f)()
 
@@ -155,7 +155,7 @@ func (c *Controller) runSide(ctx context.Context, r *run, sess *session, bp stor
 	// would count the cost in both the parent and the flight.
 	s.parent.charge(usage.CostUSD)
 	au.event(bg, Event{Kind: EventStageEnded, BlueprintID: bp.ID, RunID: runID, Payload: map[string]any{
-		"stage": s.stage, "kind": s.kind, "status": status, "cost_usd": usage.CostUSD, "priced": m.price != nil,
+		"stage": s.stage, "kind": s.kind, "status": status, "cost_usd": usage.CostUSD, "priced": m.bindsCap(),
 	}})
 
 	if runErr == nil {

@@ -1727,6 +1727,73 @@ func TestClaudeCode_APriceIsIgnored(t *testing.T) {
 	}
 }
 
+func TestPriced_SaysACapBindsTheRun(t *testing.T) {
+	noPrice := func(in StartInput) StartInput {
+		in.Price = nil
+
+		return in
+	}
+
+	tests := []struct {
+		name   string
+		in     StartInput
+		priced bool
+	}{
+		{name: "an endpoint with a price", in: cappedInput(1), priced: true},
+		{name: "an endpoint without a price", in: noPrice(cappedInput(1))},
+		{name: "Claude Code with a price from CM", in: claudeCodeInput(1), priced: true},
+		{name: "Claude Code without a price", in: noPrice(claudeCodeInput(1)), priced: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			started, held := make(chan struct{}), make(chan struct{})
+
+			script := gatedScript()
+			intake := script["intake"]
+			script["intake"] = func(ctx context.Context, in stage.Input) (stage.Output, error) {
+				close(started)
+				<-held
+
+				return intake(ctx, in)
+			}
+
+			c, _, _, rec := newGated(t, script)
+			release := closer(t, held)
+
+			ctx := context.Background()
+			require.NoError(t, c.Start(ctx, tt.in))
+
+			created, ok := rec.first(EventCreated)
+			require.True(t, ok)
+			assert.Equal(t, tt.priced, created.Payload["priced"])
+
+			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+			signalled(t, started)
+
+			v, err := c.View(ctx, "BP1")
+			require.NoError(t, err)
+			assert.Equal(t, tt.priced, v.Cost.Priced, "a run in flight")
+
+			release()
+			c.Wait("BP1")
+
+			kinds := map[string]bool{}
+
+			for _, e := range rec.all(EventStageEnded) {
+				kinds[e.Payload["kind"].(string)] = true
+				assert.Equal(t, tt.priced, e.Payload["priced"], "the end of %s", e.Payload["stage"])
+			}
+
+			assert.True(t, kinds[store.RunKindStage] && kinds[store.RunKindReviewer], "a stage run and a reviewer run ended")
+
+			v, err = c.View(ctx, "BP1")
+			require.NoError(t, err)
+			assert.Equal(t, tt.priced, v.Cost.Priced, "the runs that ended")
+		})
+	}
+}
+
 func TestClaudeCode_AUsageLineCountsItsReportedCostOnce(t *testing.T) {
 	started, held := make(chan struct{}), make(chan struct{})
 
@@ -1989,7 +2056,7 @@ func TestRun_PersonaOverrideIsUnpriced(t *testing.T) {
 		{name: "a capped blueprint runs it unpriced, the blueprint cap unbound", override: "po/model", capUSD: 1, wantModel: "po/model", wantCost: 0.05, wantMaxUSD: 2},
 		{name: "an uncapped blueprint runs it unpriced", override: "po/model", wantModel: "po/model", wantCost: 0.05, wantMaxUSD: 2},
 		{name: "an override naming the session model keeps its price", override: "session/model", capUSD: 1, wantModel: "session/model", wantCost: 0.20, wantMaxUSD: 2, priced: true},
-		{name: "on Claude Code the blueprint cap binds it", override: "anthropic/claude-opus-5.5", capUSD: 1, claudeCode: true, wantModel: "claude-opus-5-5", wantCost: 0.05, wantMaxUSD: 1},
+		{name: "on Claude Code the blueprint cap binds it", override: "anthropic/claude-opus-5.5", capUSD: 1, claudeCode: true, wantModel: "claude-opus-5-5", wantCost: 0.05, wantMaxUSD: 1, priced: true},
 	}
 
 	for _, tt := range tests {

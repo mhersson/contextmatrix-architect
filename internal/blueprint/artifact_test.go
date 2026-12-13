@@ -129,6 +129,29 @@ func TestArtifact_TheBoard(t *testing.T) {
 	assert.InDelta(t, 0.7, b.CostUSD, 1e-9)
 	assert.True(t, b.Priced)
 	assert.NotContains(t, string(art.Data), "null")
+
+	// A priced end keeps the board priced; a stored unpriced end makes it
+	// unpriced, as stored.
+	pricedOf := func() bool {
+		t.Helper()
+
+		art, err := c.Artifact(context.Background(), viewID, emissionStage, "", 1)
+		require.NoError(t, err)
+
+		var p struct {
+			Priced bool `json:"priced"`
+		}
+
+		require.NoError(t, json.Unmarshal(art.Data, &p))
+
+		return p.Priced
+	}
+
+	appendEvent(t, st, EventStageEnded, map[string]any{"stage": "readiness", "kind": "stage", "status": "done", "cost_usd": 0.1, "priced": true})
+	assert.True(t, pricedOf(), "a priced end")
+
+	appendEvent(t, st, EventStageEnded, map[string]any{"stage": "readiness", "kind": "stage", "status": "done", "cost_usd": 0.1, "priced": false})
+	assert.False(t, pricedOf(), "a stored unpriced end")
 }
 
 // A card the watch first saw deleted has no state of its own, so the board

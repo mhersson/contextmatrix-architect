@@ -896,7 +896,7 @@ func TestView_Cost(t *testing.T) {
 				put(t, st, "intake", nil)
 
 				f := flying(t, c, st, "slicing", store.RunKindStage, 1)
-				f.price, f.limit, f.spent = testPrice(), runLimit{perRunUSD: 1}, 0.1
+				f.price, f.bindsCap, f.limit, f.spent = testPrice(), true, runLimit{perRunUSD: 1}, 0.1
 			},
 			want:  protocol.BlueprintCost{SpentUSD: 0.35, RunSpentUSD: 0.1, CapUSD: 2, RunCapUSD: 1, Priced: true},
 			steps: map[string]float64{"intake": 0.25, "slicing": 0.1},
@@ -924,13 +924,22 @@ func TestView_Cost(t *testing.T) {
 			want: protocol.BlueprintCost{SpentUSD: 0.05, RunSpentUSD: 0.05, Priced: false},
 		},
 		{
+			name:   "a Claude Code run in flight binds the cap without a price",
+			capUSD: 2,
+			setup: func(t *testing.T, c *Controller, st *store.Store) {
+				f := flying(t, c, st, "intake", store.RunKindStage, 1)
+				f.bindsCap, f.limit = true, runLimit{perRunUSD: 2}.kept(false)
+			},
+			want: protocol.BlueprintCost{CapUSD: 2, RunCapUSD: 2, Priced: true},
+		},
+		{
 			name: "a responder in flight spends against the asking run's cap",
 			setup: func(t *testing.T, c *Controller, st *store.Store) {
 				f := flying(t, c, st, "intake", store.RunKindStage, 1)
-				f.price, f.limit, f.spent, f.charged = testPrice(), runLimit{perRunUSD: 1}, 0.2, 0.1
+				f.price, f.bindsCap, f.limit, f.spent, f.charged = testPrice(), true, runLimit{perRunUSD: 1}, 0.2, 0.1
 
 				r := flying(t, c, st, "intake", store.RunKindResponder, 1)
-				r.price, r.spent = testPrice(), 0.05
+				r.price, r.bindsCap, r.spent = testPrice(), true, 0.05
 			},
 			want: protocol.BlueprintCost{SpentUSD: 0.25, RunSpentUSD: 0.35, RunCapUSD: 1, Priced: true},
 		},
@@ -938,7 +947,7 @@ func TestView_Cost(t *testing.T) {
 			name: "a run whose end is recorded counts once",
 			setup: func(t *testing.T, c *Controller, st *store.Store) {
 				f := flying(t, c, st, "intake", store.RunKindStage, 1)
-				f.price, f.spent = testPrice(), 0.3
+				f.price, f.bindsCap, f.spent = testPrice(), true, 0.3
 				require.NoError(t, st.EndRun(context.Background(), f.runID, store.RunDone, "done", store.RunUsage{CostUSD: 0.3}, time.Now().UTC()))
 			},
 			want: protocol.BlueprintCost{SpentUSD: 0.3, Priced: true},

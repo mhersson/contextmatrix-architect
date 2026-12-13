@@ -331,47 +331,74 @@ func anyList(v any) []any {
 }
 
 func TestWatch_TheEndIsPostedOnceWithTheArchitectCost(t *testing.T) {
-	script := happyScript()
-	script["intake"] = func(context.Context, stage.Input) (stage.Output, error) {
-		out := done("# Need", map[string]any{"slices": 1})
-		out.Result.TotalCostUSD = 0.25
-
-		return out, nil
+	tests := []struct {
+		name   string
+		in     StartInput
+		priced bool
+	}{
+		{name: "an endpoint without a price", in: startInput("BP1")},
+		{name: "Claude Code binds a cap without one", in: claudeCodeInput(0), priced: true},
 	}
 
-	c, st, _, rec, ws := newPipeline(t, script)
-	fake := newFakeCM()
-	c.opts.ConnectCM = fake.connect
-	c.opts.WatchInterval = 5 * time.Millisecond
-	ctx := context.Background()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script := happyScript()
+			script["intake"] = func(context.Context, stage.Input) (stage.Output, error) {
+				out := done("# Need", map[string]any{"slices": 1})
+				out.Result.TotalCostUSD = 0.25
 
-	drive(t, c, "BP1")
-	require.NoError(t, c.Message(ctx, "BP1", "approve", "m3"))
-	c.Wait("BP1")
+				return out, nil
+			}
 
-	fake.setCards("ALPHA-001", cm.Card{ID: "ALPHA-001", State: "done", PRURL: "https://example.com/pr/1"})
-	rec.waitFor(t, EventWatchEnded)
+			c, st, _, rec, ws := newPipeline(t, script)
+			fake := newFakeCM()
+			c.opts.ConnectCM = fake.connect
+			c.opts.WatchInterval = 5 * time.Millisecond
+			ctx := context.Background()
 
-	end, ok := rec.first(EventWatchEnded)
-	require.True(t, ok)
-	assert.InDelta(t, 0.25, end.Payload["cost_usd"], 1e-9, "the ledger's sum over the architect's runs")
-	assert.Equal(t, false, end.Payload["priced"], "the session model has no price")
+			driveIn(t, c, tt.in)
+			require.NoError(t, c.Message(ctx, "BP1", "approve", "m3"))
+			c.Wait("BP1")
 
-	_, rec2 := reopen(t, c, st, ws, script, newFakeCM(), startInput("BP1"))
-	assert.False(t, rec2.has(EventWatchEnded), "a reopen of a done blueprint posts nothing")
+			fake.setCards("ALPHA-001", cm.Card{ID: "ALPHA-001", State: "done", PRURL: "https://example.com/pr/1"})
+			rec.waitFor(t, EventWatchEnded)
 
-	stored, err := st.ListEvents(ctx, "BP1")
-	require.NoError(t, err)
+			end, ok := rec.first(EventWatchEnded)
+			require.True(t, ok)
+			assert.InDelta(t, 0.25, end.Payload["cost_usd"], 1e-9, "the ledger's sum over the architect's runs")
+			assert.Equal(t, tt.priced, end.Payload["priced"])
 
-	n := 0
+			art, err := c.Artifact(ctx, "BP1", emissionStage, "", 1)
+			require.NoError(t, err)
 
-	for _, e := range stored {
-		if e.Kind == EventWatchEnded {
-			n++
-		}
+			var board struct {
+				Priced bool `json:"priced"`
+			}
+
+			require.NoError(t, json.Unmarshal(art.Data, &board))
+			assert.Equal(t, tt.priced, board.Priced, "the board")
+
+			v, err := c.View(ctx, "BP1")
+			require.NoError(t, err)
+			assert.Equal(t, tt.priced, v.Cost.Priced, "the view")
+
+			_, rec2 := reopen(t, c, st, ws, script, newFakeCM(), tt.in)
+			assert.False(t, rec2.has(EventWatchEnded), "a reopen of a done blueprint posts nothing")
+
+			stored, err := st.ListEvents(ctx, "BP1")
+			require.NoError(t, err)
+
+			n := 0
+
+			for _, e := range stored {
+				if e.Kind == EventWatchEnded {
+					n++
+				}
+			}
+
+			assert.Equal(t, 1, n)
+		})
 	}
-
-	assert.Equal(t, 1, n)
 }
 
 func TestWatch_AnEndAlreadyPostedIsNotPostedAgain(t *testing.T) {

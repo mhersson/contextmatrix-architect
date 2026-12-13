@@ -235,6 +235,12 @@ func (s *session) claudeCode() bool {
 	return s.endpoint.Type == protocol.LLMEndpointTypeClaudeCode
 }
 
+// ownModel is a run on the session's own model, as modelFor resolves one
+// without an override.
+func (s *session) ownModel() runModel {
+	return runModel{name: s.model, price: s.price, window: s.window, claudeCode: s.claudeCode()}
+}
+
 // run holds a blueprint's run slot: a run in flight, or a caller deciding
 // whether to start one. Only the holder may start a run, so a run, a crash
 // recovery and the need check never overlap. Slots outlive sessions, so Wait
@@ -348,7 +354,7 @@ func (c *Controller) Start(ctx context.Context, in StartInput) error {
 	sess.audit = c.newAudit(sess.secrets()...)
 	sess.searcher, sess.researchOff = c.sessionResearch(in, sess.audit)
 
-	bp, err := c.openBlueprint(ctx, in, sess.audit)
+	bp, err := c.openBlueprint(ctx, in, sess)
 	if err != nil {
 		return err
 	}
@@ -443,7 +449,9 @@ func (c *Controller) Start(ctx context.Context, in StartInput) error {
 }
 
 // openBlueprint loads the blueprint, creating it on first sight.
-func (c *Controller) openBlueprint(ctx context.Context, in StartInput, au audit) (store.Blueprint, error) {
+func (c *Controller) openBlueprint(ctx context.Context, in StartInput, sess *session) (store.Blueprint, error) {
+	au := sess.audit
+
 	bp, err := c.opts.Store.GetBlueprint(ctx, in.ID)
 
 	switch {
@@ -459,7 +467,7 @@ func (c *Controller) openBlueprint(ctx context.Context, in StartInput, au audit)
 		}
 
 		created := map[string]any{
-			"projects": in.Projects, "mode": in.Mode, "cost_cap_usd": in.CostCapUSD, "model": in.Model, "priced": in.Price != nil,
+			"projects": in.Projects, "mode": in.Mode, "cost_cap_usd": in.CostCapUSD, "model": in.Model, "priced": sess.ownModel().bindsCap(),
 			"context_window": in.ContextWindow,
 		}
 		if in.PlainLanguage {
@@ -832,6 +840,7 @@ type runModel struct {
 
 // bindsCap reports whether the blueprint cap can bind the run: the sink
 // meters a priced run, and Claude Code enforces the budget it gets at start.
+// The "priced" flag a model run's events and views carry is this.
 func (m runModel) bindsCap() bool {
 	return m.price != nil || m.claudeCode
 }
@@ -842,7 +851,7 @@ func (m runModel) bindsCap() bool {
 // reaches the architect, and a model Claude Code does not serve fails its runs.
 func (c *Controller) modelFor(sess *session, persona string) runModel {
 	o := c.opts.Models[persona]
-	own := runModel{name: sess.model, price: sess.price, window: sess.window, claudeCode: sess.claudeCode()}
+	own := sess.ownModel()
 
 	if sess.claudeCode() && o != "" {
 		if id, ok := selection.ClaudeCodeModelID(o); ok {

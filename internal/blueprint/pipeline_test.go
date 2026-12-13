@@ -1422,36 +1422,60 @@ func TestPipeline_ProjectLookupFailureFailsTheRunAndIsRetried(t *testing.T) {
 }
 
 func TestPipeline_EndDuringTheCheckoutRerunsTheStageOnReopen(t *testing.T) {
-	c, st, runner, rec, ws := newPipeline(t, happyScript())
-	ws.hold = make(chan struct{})
+	tests := []struct {
+		name   string
+		in     StartInput
+		priced bool
+	}{
+		{name: "an endpoint without a price", in: startInput("BP1")},
+		{name: "Claude Code", in: claudeCodeInput(0), priced: true},
+	}
 
-	ctx := context.Background()
-	require.NoError(t, c.Start(ctx, startInput("BP1")))
-	require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
-	require.Eventually(t, func() bool { return ws.checkouts() == 1 }, 5*time.Second, 10*time.Millisecond)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, st, runner, rec, ws := newPipeline(t, happyScript())
+			ws.hold = make(chan struct{})
 
-	require.NoError(t, c.End(ctx, "BP1"))
-	c.Wait("BP1")
+			ctx := context.Background()
+			require.NoError(t, c.Start(ctx, tt.in))
+			require.NoError(t, c.Message(ctx, "BP1", "the need", "m1"))
+			require.Eventually(t, func() bool { return ws.checkouts() == 1 }, 5*time.Second, 10*time.Millisecond)
 
-	assert.False(t, rec.has(EventError), "a cancel is not an error")
+			require.NoError(t, c.End(ctx, "BP1"))
+			c.Wait("BP1")
 
-	runs, err := st.ListRuns(ctx, "BP1")
-	require.NoError(t, err)
-	require.Len(t, runs, 2)
-	assert.Equal(t, store.RunCanceled, runs[1].Status)
-	assert.Equal(t, reasonSessionEnded, runs[1].Reason)
+			assert.False(t, rec.has(EventError), "a cancel is not an error")
 
-	ws.hold = nil
+			runs, err := st.ListRuns(ctx, "BP1")
+			require.NoError(t, err)
+			require.Len(t, runs, 2)
+			assert.Equal(t, store.RunCanceled, runs[1].Status)
+			assert.Equal(t, reasonSessionEnded, runs[1].Reason)
 
-	require.NoError(t, c.Start(ctx, startInput("BP1")))
-	c.Wait("BP1")
+			var ended []Event
 
-	assert.Greater(t, runner.calls(), 1, "the reopen runs the cut stage again")
+			for _, e := range rec.all(EventStageEnded) {
+				if e.RunID == runs[1].ID {
+					ended = append(ended, e)
+				}
+			}
 
-	runs, err = st.ListRuns(ctx, "BP1")
-	require.NoError(t, err)
-	require.Greater(t, len(runs), 2)
-	assert.Equal(t, runs[1].Stage, runs[2].Stage)
+			require.Len(t, ended, 1)
+			assert.Equal(t, tt.priced, ended[0].Payload["priced"], "the run canceled while it prepared")
+
+			ws.hold = nil
+
+			require.NoError(t, c.Start(ctx, tt.in))
+			c.Wait("BP1")
+
+			assert.Greater(t, runner.calls(), 1, "the reopen runs the cut stage again")
+
+			runs, err = st.ListRuns(ctx, "BP1")
+			require.NoError(t, err)
+			require.Greater(t, len(runs), 2)
+			assert.Equal(t, runs[1].Stage, runs[2].Stage)
+		})
+	}
 }
 
 func TestPipeline_SecretInAPrepareErrorIsMasked(t *testing.T) {

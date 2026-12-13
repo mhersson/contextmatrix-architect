@@ -258,7 +258,7 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 
 	f := &flight{
 		runID: runID, stage: stageID, kind: store.RunKindStage, persona: st.Persona, model: m.name,
-		round: number, startedAt: c.opts.Now().UTC(), price: m.price, limit: lim.kept(m.price != nil),
+		round: number, startedAt: c.opts.Now().UTC(), price: m.price, bindsCap: m.bindsCap(), limit: lim.kept(m.price != nil),
 	}
 	defer c.fly(id, f)()
 
@@ -294,7 +294,7 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 			c.endRun(bg, runID, store.RunCanceled, cancelReason(ctx), store.RunUsage{})
 			c.setState(bg, id, StateIdle)
 			au.event(bg, Event{Kind: EventStageEnded, BlueprintID: id, RunID: runID, Payload: map[string]any{
-				"stage": stageID, "kind": store.RunKindStage, "status": store.RunCanceled, "cost_usd": 0.0, "priced": m.price != nil,
+				"stage": stageID, "kind": store.RunKindStage, "status": store.RunCanceled, "cost_usd": 0.0, "priced": m.bindsCap(),
 			}})
 		default:
 			c.opts.Logger.Error("blueprint: prepare stage", "blueprint", id, "run", runID, "stage", stageID, "error", au.text(err.Error()))
@@ -392,7 +392,7 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 	}
 
 	usage := usageOf(m.price, out.Result)
-	isPriced := m.price != nil
+	isPriced := m.bindsCap()
 
 	switch {
 	case runErr == nil && out.Asked:

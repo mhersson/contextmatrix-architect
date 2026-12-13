@@ -86,8 +86,7 @@ otherwise. What you see differs a little:
   only what its finished `claude` processes cost, and a run a restart cut
   short counts $0. An AI responder is a `claude` process of its own, outside
   the budget of the run that asked, so two runs at once can together pass
-  what the blueprint had left. The panel calls every run's cost "reported
-  cost".
+  what the blueprint had left. The panel labels a run's cost "cost".
 - **A usage limit stops the stage.** The panel names the limit when it is the
   5-hour or a weekly one, and the time it resets when Claude Code says it; the
   blueprint stays idle. Reply `continue` after the reset and the stage runs
