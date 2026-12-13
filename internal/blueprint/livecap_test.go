@@ -169,21 +169,60 @@ func TestRunLimit_TheHarnessGetsAFixedCap(t *testing.T) {
 }
 
 func TestRunLimit_KeptByAnUnpricedRunIsFixedAtStart(t *testing.T) {
-	asking, _ := pricedSink(t, runLimit{perRunUSD: 2})
-	asking.charge(1.5)
+	tests := []struct {
+		name string
+		// limit is the live limit over the blueprint's cell and the asking
+		// run's sink, which has 0.50 left.
+		limit func(cell *liveCap, asking *harnessSink) runLimit
+		want  capRead
+	}{
+		{
+			name: "the asking run's remainder",
+			limit: func(cell *liveCap, asking *harnessSink) runLimit {
+				return runLimit{perRunUSD: 2, blueprint: cell, parent: asking}
+			},
+			want: capRead{usd: 0.5, capped: true, blueprintUSD: 1},
+		},
+		{
+			name: "the blueprint's remainder",
+			limit: func(cell *liveCap, _ *harnessSink) runLimit {
+				return runLimit{perRunUSD: 2, blueprint: cell, baseUSD: 0.25}
+			},
+			want: capRead{usd: 0.75, capped: true, blueprintUSD: 1, bound: true},
+		},
+		{
+			name:  "the per-run cap alone",
+			limit: func(*liveCap, *harnessSink) runLimit { return runLimit{perRunUSD: 2} },
+			want:  capRead{usd: 2, capped: true},
+		},
+		{
+			name:  "nothing bounds the run",
+			limit: func(*liveCap, *harnessSink) runLimit { return runLimit{} },
+			want:  capRead{},
+		},
+	}
 
-	cell := seededCap(1)
-	limit := runLimit{perRunUSD: 2, blueprint: cell, parent: asking}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			asking, _ := pricedSink(t, runLimit{perRunUSD: 2})
+			asking.charge(1.5)
 
-	assert.Equal(t, limit, limit.kept(true), "a priced run keeps the live limit")
+			cell := seededCap(1)
+			live := tt.limit(cell, asking)
 
-	kept := limit.kept(false)
-	assert.InDelta(t, 0.5, kept.read().usd, 1e-9, "the asking run's remainder at start")
-	assert.Nil(t, kept.blueprint)
-	assert.Nil(t, kept.parent)
+			assert.Equal(t, live, live.kept(true), "a priced run keeps the live limit")
 
-	asking.charge(0.25)
-	assert.InDelta(t, 0.5, kept.read().usd, 1e-9, "it does not follow the asking run")
+			kept := live.kept(false)
+			assertRead(t, tt.want, kept.read())
+			assert.InDelta(t, tt.want.usd, kept.fixedUSD(false), 1e-9, "the harness gets the limit read at start")
+
+			// Neither a cap change nor the asking run's spend reaches it.
+			require.NoError(t, cell.set(4, okWrite))
+			asking.charge(0.25)
+
+			assertRead(t, tt.want, kept.read())
+		})
+	}
 }
 
 func TestLiveCap_SeedsOnceAndSetsOnlyAWrittenCap(t *testing.T) {

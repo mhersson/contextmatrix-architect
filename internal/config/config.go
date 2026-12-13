@@ -44,9 +44,10 @@ type Config struct {
 	// Models overrides the model per persona; the session's model is the
 	// default for every persona not listed.
 	Models map[string]string
-	// MaxRunCostUSD caps each stage run: the harness stops at the endpoint's
-	// reported cost, the controller at the higher of each model call's
-	// reported and priced cost. Zero disables the cap.
+	// MaxRunCostUSD caps each run: the harness stops at the endpoint's
+	// reported cost and the controller at the higher of each model call's
+	// reported and priced cost; on claude_code it bounds the one Claude Code
+	// budget a run's claude processes share. Zero disables the cap.
 	MaxRunCostUSD float64
 	MaxTurns      int
 	// ClaudeCodeBinary is the claude executable claude_code sessions run.

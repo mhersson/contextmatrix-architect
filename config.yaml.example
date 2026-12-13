@@ -39,19 +39,23 @@ log_level: info
 # Cost cap per stage run, in USD. Default: 5. Stages run capable models over
 # real code, so a small cap starves them; raise it per deployment when a stage
 # keeps hitting it.
-# Runs are priced from their tokens at the price CM sends per session, so this
-# binds on every endpoint and a run is stopped within one model call of passing
-# it. A model CM cannot price counts only the cost the endpoint reports, and
-# max_turns still bounds every run. CM prices only the session model, so a
-# persona overridden in models runs unpriced.
+# On an endpoint, runs are priced from their tokens at the price CM sends per
+# session when it has one, and a run is stopped within one model call of
+# passing this cap. A model CM has no price for counts only the cost the
+# endpoint reports, and the blueprint's own cap cannot stop its runs; CM
+# prices only the session model, so a persona overridden in models runs
+# unpriced. On claude_code no price is used: a run's claude processes share
+# one Claude Code budget, the smaller of this cap and what the blueprint's cap
+# leaves when the run starts, and Claude Code stops them at its own figure.
 # 0 disables the per-run cap; max_turns still bounds every run, and a
 # blueprint's own cap still applies.
 # Env: CONTEXTMATRIX_ARCHITECT_MAX_RUN_COST_USD
 max_run_cost_usd: 5
 
 # Turn cap per stage run. Default: 80. Grounding and decomposition read many
-# files, one tool call per turn. The cost cap bounds spend when the run's model
-# is priced; otherwise this does.
+# files, one tool call per turn. The cost cap bounds spend when the run is
+# priced or on claude_code; otherwise it binds only on the cost the endpoint
+# reports, and this bounds the run.
 # Env: CONTEXTMATRIX_ARCHITECT_MAX_TURNS
 max_turns: 80
 
@@ -74,10 +78,11 @@ message_dedup_cache_size: 1000
 # Env: CONTEXTMATRIX_ARCHITECT_MESSAGE_DEDUP_TTL_SECONDS
 message_dedup_ttl_seconds: 600
 
-# Per-persona model overrides (slugs only); the session's model is the default
-# for every persona not listed. Each key must name a persona of the pack; an
-# unknown one stops serve and config validate, whose error lists the pack's
-# personas. Default: none.
+# Per-persona model overrides: model slugs, and on claude_code also a Claude
+# Code alias (opus, sonnet, haiku, fable) or ID; the session's model is the
+# default for every persona not listed. Each key must name a persona of the
+# pack; an unknown one stops serve and config validate, whose error lists the
+# pack's personas. Default: none.
 # Env: CONTEXTMATRIX_ARCHITECT_MODELS__<persona>
 models: {}
 

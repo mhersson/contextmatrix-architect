@@ -217,14 +217,13 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 
 	m := c.modelFor(sess, st.Persona)
 
-	budget, ok := c.capAllows(bg, au, bp, stageID, m, nil)
+	budget, ok := c.capAllows(bg, au, bp, stageID, nil)
 	if !ok {
 		return stageStopped
 	}
 
-	// An unpriced run has no sink to bind a cap change.
 	lim := runLimit{perRunUSD: c.opts.MaxRunCostUSD, baseUSD: budget.baseUSD}
-	if m.price != nil {
+	if m.bindsCap() {
 		lim.blueprint = c.capOf(id)
 	}
 
@@ -259,7 +258,7 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 
 	f := &flight{
 		runID: runID, stage: stageID, kind: store.RunKindStage, persona: st.Persona, model: m.name,
-		round: number, startedAt: c.opts.Now().UTC(), price: m.price, limit: lim.kept(m.price != nil),
+		round: number, startedAt: c.opts.Now().UTC(), price: m.price, bindsCap: m.bindsCap(), limit: lim.kept(m.price != nil),
 	}
 	defer c.fly(id, f)()
 
@@ -295,7 +294,7 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 			c.endRun(bg, runID, store.RunCanceled, cancelReason(ctx), store.RunUsage{})
 			c.setState(bg, id, StateIdle)
 			au.event(bg, Event{Kind: EventStageEnded, BlueprintID: id, RunID: runID, Payload: map[string]any{
-				"stage": stageID, "kind": store.RunKindStage, "status": store.RunCanceled, "cost_usd": 0.0, "priced": m.price != nil,
+				"stage": stageID, "kind": store.RunKindStage, "status": store.RunCanceled, "cost_usd": 0.0, "priced": m.bindsCap(),
 			}})
 		default:
 			c.opts.Logger.Error("blueprint: prepare stage", "blueprint", id, "run", runID, "stage", stageID, "error", au.text(err.Error()))
@@ -347,12 +346,12 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 
 	sink := &harnessSink{
 		audit: au, id: id, runID: runID, canceled: runCtx.Done(),
-		price: m.price, limit: lim, stop: stop, flight: f, chat: in.Chat,
+		price: m.price, limit: f.limit, stop: stop, flight: f, chat: in.Chat,
 	}
 
 	in.Model = m.name
 	in.Endpoint = sess.endpoint
-	in.MaxCostUSD = lim.fixedUSD(m.price != nil)
+	in.MaxCostUSD = f.limit.fixedUSD(m.price != nil)
 	in.MaxTurns = c.opts.MaxTurns
 	in.ContextWindow = m.window
 
@@ -393,7 +392,7 @@ func (c *Controller) runStage(ctx context.Context, r *run, sess *session, bp sto
 	}
 
 	usage := usageOf(m.price, out.Result)
-	isPriced := m.price != nil
+	isPriced := m.bindsCap()
 
 	switch {
 	case runErr == nil && out.Asked:
@@ -956,7 +955,9 @@ type harnessSink struct {
 	// price, limit and stop bind the run cap: every usage line counts at the
 	// higher of its reported and priced cost, and the run is stopped once the
 	// sum passes the limit as read at that line, so a cap change binds the
-	// run from its next model call. Idle when price or stop is nil.
+	// run from its next model call. Idle when price or stop is nil; limit is
+	// then the one read at start, which the harness got and the run's end is
+	// judged by.
 	price *protocol.ModelPrice
 	limit runLimit
 	stop  context.CancelCauseFunc

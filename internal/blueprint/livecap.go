@@ -61,18 +61,24 @@ type capRead struct {
 // runLimit is what bounds one run, immutable once built: the per-run cap
 // (0: none), the blueprint's live cap less baseUSD, what the ledger had
 // spent when the run was allowed, and what the asking run's sink has left
-// when this run serves one.
+// when this run serves one. frozen, when set, is the whole limit as read
+// once, and read returns it instead.
 type runLimit struct {
 	perRunUSD float64
 	blueprint *liveCap
 	baseUSD   float64
 	parent    *harnessSink
+	frozen    *capRead
 }
 
 // read is the smallest bound in force; a tie keeps the per-run cap, which
 // is no cap stop. It locks the cell and the parent sink, so a caller must
 // not hold a sink's mu.
 func (l runLimit) read() capRead {
+	if l.frozen != nil {
+		return *l.frozen
+	}
+
 	var r capRead
 
 	if l.perRunUSD > 0 {
@@ -97,7 +103,8 @@ func (l runLimit) read() capRead {
 // fixedUSD is the harness's own cap. The harness copies its config at
 // start, so a priced run, whose sink binds the live limit, gives it only the
 // per-run cap, which no reply moves; an unpriced run has no sink to bind it
-// and gets the limit as it stands.
+// and gets the limit as it stands, so a Claude Code budget carries what the
+// blueprint cap leaves.
 func (l runLimit) fixedUSD(priced bool) float64 {
 	if priced {
 		return l.perRunUSD
@@ -106,14 +113,17 @@ func (l runLimit) fixedUSD(priced bool) float64 {
 	return l.read().usd
 }
 
-// kept is the limit a run keeps in flight. An unpriced run has no sink to
-// bind a change, so it keeps the cap its harness got at start.
+// kept is the limit a run keeps in flight. An unpriced run's harness took
+// its cap at start and no change reaches it, so the run keeps that read
+// whole: its view and its cap-stop verdict agree with the cap it ran under.
 func (l runLimit) kept(priced bool) runLimit {
 	if priced {
 		return l
 	}
 
-	return runLimit{perRunUSD: l.fixedUSD(false)}
+	r := l.read()
+
+	return runLimit{frozen: &r}
 }
 
 // capOf is blueprint id's live cap, created on first use.

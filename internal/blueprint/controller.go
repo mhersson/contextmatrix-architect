@@ -80,8 +80,10 @@ type StartInput struct {
 	CostCapUSD float64
 	Model      string
 	Endpoint   protocol.LLMEndpoint
-	// Price is the session model's resolved price from CM; nil, or all four
-	// rates zero, means CM has none, and then a capped blueprint cannot run.
+	// Price is the session model's resolved price from CM, all zeros for a
+	// free model; nil means CM has none, and then the blueprint cap cannot
+	// bind an endpoint run. Claude Code runs ignore it: they cap on Claude
+	// Code's own figure.
 	Price *protocol.ModelPrice
 	// ContextWindow is the session model's context length from CM; 0 when
 	// CM does not know it.
@@ -228,6 +230,23 @@ func (s *session) secrets() []string {
 	return []string{s.endpoint.APIKey, s.endpoint.OAuthToken, s.mcpKey, s.gitToken, s.searchKey}
 }
 
+// claudeCode reports a session whose runs go through Claude Code.
+func (s *session) claudeCode() bool {
+	return s.endpoint.Type == protocol.LLMEndpointTypeClaudeCode
+}
+
+// ownModel is a run on the session's own model, as modelFor resolves one
+// without an override. A Claude Code run never carries a price: one would
+// turn the meter back on over Claude Code's own figure.
+func (s *session) ownModel() runModel {
+	m := runModel{name: s.model, window: s.window, claudeCode: s.claudeCode()}
+	if !m.claudeCode {
+		m.price = s.price
+	}
+
+	return m
+}
+
 // run holds a blueprint's run slot: a run in flight, or a caller deciding
 // whether to start one. Only the holder may start a run, so a run, a crash
 // recovery and the need check never overlap. Slots outlive sessions, so Wait
@@ -304,17 +323,6 @@ func New(opts Options) *Controller {
 	return c
 }
 
-// effectivePrice maps an all-zero price to nil. CM sends no price for a model
-// it cannot price; an all-zero one, from an older CM, is unpriced too, since
-// counting it as priced would make a cost cap that can never bind.
-func effectivePrice(p *protocol.ModelPrice) *protocol.ModelPrice {
-	if p == nil || *p == (protocol.ModelPrice{}) {
-		return nil
-	}
-
-	return p
-}
-
 // Start attaches a session to the blueprint with in.ID, creating it on
 // first sight. A question round the pipeline stands at resumes: an open one
 // is shown again and waits, an answered one closes and its stage continues
@@ -330,7 +338,10 @@ func effectivePrice(p *protocol.ModelPrice) *protocol.ModelPrice {
 // the ended session's run still finishing waits for it to leave the slot
 // first. Start on a session already attached does nothing.
 func (c *Controller) Start(ctx context.Context, in StartInput) error {
-	in.Price = effectivePrice(in.Price)
+	// Claude Code enforces the cap itself, per process, on its own figure.
+	if in.Endpoint.Type == protocol.LLMEndpointTypeClaudeCode {
+		in.Price = nil
+	}
 
 	// CM re-sends the start on every log reconnect; a session already held
 	// changes nothing and leaves no trace.
@@ -349,15 +360,15 @@ func (c *Controller) Start(ctx context.Context, in StartInput) error {
 	sess.audit = c.newAudit(sess.secrets()...)
 	sess.searcher, sess.researchOff = c.sessionResearch(in, sess.audit)
 
-	bp, err := c.openBlueprint(ctx, in, sess.audit)
+	bp, err := c.openBlueprint(ctx, in, sess)
 	if err != nil {
 		return err
 	}
 
 	// A reopen whose start lost the price (CM's lookup failed) keeps pricing
 	// at the rate the blueprint was created with, but only on the model that
-	// rate belongs to.
-	if sess.price == nil && bp.Price != nil && in.Model == bp.Model {
+	// rate belongs to, and never on Claude Code.
+	if sess.price == nil && bp.Price != nil && in.Model == bp.Model && !sess.claudeCode() {
 		sess.price = bp.Price
 	}
 
@@ -444,7 +455,9 @@ func (c *Controller) Start(ctx context.Context, in StartInput) error {
 }
 
 // openBlueprint loads the blueprint, creating it on first sight.
-func (c *Controller) openBlueprint(ctx context.Context, in StartInput, au audit) (store.Blueprint, error) {
+func (c *Controller) openBlueprint(ctx context.Context, in StartInput, sess *session) (store.Blueprint, error) {
+	au := sess.audit
+
 	bp, err := c.opts.Store.GetBlueprint(ctx, in.ID)
 
 	switch {
@@ -460,7 +473,7 @@ func (c *Controller) openBlueprint(ctx context.Context, in StartInput, au audit)
 		}
 
 		created := map[string]any{
-			"projects": in.Projects, "mode": in.Mode, "cost_cap_usd": in.CostCapUSD, "model": in.Model, "priced": in.Price != nil,
+			"projects": in.Projects, "mode": in.Mode, "cost_cap_usd": in.CostCapUSD, "model": in.Model, "priced": sess.ownModel().bindsCap(),
 			"context_window": in.ContextWindow,
 		}
 		if in.PlainLanguage {
@@ -557,12 +570,13 @@ func (c *Controller) interruptedStage(ctx context.Context, sess *session, bp sto
 
 // spentBefore is what r's stored usage lines add up to, each at the higher
 // of its reported cost and its cost at a price: sess's when r ran on sess's
-// model, else the blueprint's stored one when r ran on the model that price
-// belongs to, else none. That is how r's sink counted them when r ran on that
-// model as its session's. It differs in two cases: a persona override on one
-// of those models while its session ran another ran unpriced (modelFor) and
-// is priced here, and a run on a session model that is neither of them was
-// priced while it ran and counts its reported cost only here.
+// model, else, off Claude Code, the blueprint's stored one when r ran on the
+// model that price belongs to, else none. That is how r's sink counted them
+// when r ran on that model as its session's. It differs in two cases: a
+// persona override on one of those models while its session ran another ran
+// unpriced (modelFor) and is priced here, and a run on a session model that
+// is neither of them was priced while it ran and counts its reported cost
+// only here.
 func (c *Controller) spentBefore(ctx context.Context, sess *session, bp store.Blueprint, r store.Run) (store.RunUsage, error) {
 	events, err := c.opts.Store.ListRunEventsOfKind(ctx, bp.ID, r.ID, EventHarness)
 	if err != nil {
@@ -571,11 +585,11 @@ func (c *Controller) spentBefore(ctx context.Context, sess *session, bp store.Bl
 
 	var price *protocol.ModelPrice
 
-	switch r.Model {
-	case sess.model:
+	switch {
+	case r.Model == sess.model:
 		price = sess.price
-	case bp.Model:
-		price = effectivePrice(bp.Price)
+	case r.Model == bp.Model && !sess.claudeCode():
+		price = bp.Price
 	}
 
 	var sum store.RunUsage
@@ -820,14 +834,21 @@ func (c *Controller) Export(ctx context.Context, id, msgID string) error {
 }
 
 // runModel is the model a run uses and its price; price is nil when the run
-// is unpriced. override marks a per-persona override of the session model.
+// is unpriced. claudeCode marks a run through Claude Code.
 type runModel struct {
 	name  string
 	price *protocol.ModelPrice
 	// window is the model's context window; 0 when CM sized none, as for an
 	// override.
-	window   int
-	override bool
+	window     int
+	claudeCode bool
+}
+
+// bindsCap reports whether the blueprint cap can bind the run: the sink
+// meters a priced run, and Claude Code enforces the budget it gets at start.
+// The "priced" flag a model run's events and views carry is this.
+func (m runModel) bindsCap() bool {
+	return m.price != nil || m.claudeCode
 }
 
 // modelFor resolves the model a run of persona uses. CM prices only the
@@ -836,26 +857,27 @@ type runModel struct {
 // reaches the architect, and a model Claude Code does not serve fails its runs.
 func (c *Controller) modelFor(sess *session, persona string) runModel {
 	o := c.opts.Models[persona]
+	own := sess.ownModel()
 
-	if sess.endpoint.Type == protocol.LLMEndpointTypeClaudeCode && o != "" {
+	if sess.claudeCode() && o != "" {
 		if id, ok := selection.ClaudeCodeModelID(o); ok {
 			if id == sess.model {
-				return runModel{name: sess.model, price: sess.price, window: sess.window}
+				return own
 			}
 
-			return runModel{name: id, override: true}
+			return runModel{name: id, claudeCode: true}
 		}
 
 		c.opts.Logger.Warn("model override ignored in claude_code mode", "persona", persona, "model", o)
 
-		return runModel{name: sess.model, price: sess.price, window: sess.window}
+		return own
 	}
 
 	if o != "" && o != sess.model {
-		return runModel{name: o, override: true}
+		return runModel{name: o}
 	}
 
-	return runModel{name: sess.model, price: sess.price, window: sess.window}
+	return own
 }
 
 // minRunFloorUSD is the least a run needs left of the blueprint cap to
@@ -875,16 +897,14 @@ type runBudget struct {
 
 // capStop is a stage the blueprint cost cap stopped: a run of it refused, or
 // cut short at what the blueprint had left. floor is set when what is left
-// is below the floor the next run needs; unpriced is the refusal of a model
-// without a price, which keeps its own text. sliced says the blueprint has
-// two or more slices, so the stop's text names the step's slice. lifted
-// says the cap stored once the run ended is off or leaves a rerun its
-// floor; nowUSD is that cap (0: off).
+// is below the floor the next run needs. sliced says the blueprint has two
+// or more slices, so the stop's text names the step's slice. lifted says
+// the cap stored once the run ended is off or leaves a rerun its floor;
+// nowUSD is that cap (0: off).
 type capStop struct {
 	stage         string
 	capUSD, spent float64
 	floor         float64
-	unpriced      string
 	sliced        bool
 	lifted        bool
 	nowUSD        float64
@@ -892,10 +912,6 @@ type capStop struct {
 
 // Error is the stop's message, which says how to go on.
 func (s *capStop) Error() string {
-	if s.unpriced != "" {
-		return s.unpriced
-	}
-
 	stopped := "The " + s.shortfall() + "; " + pack.StageName(s.stage, s.sliced) + " stopped."
 
 	switch {
@@ -911,10 +927,6 @@ func (s *capStop) Error() string {
 // reason is why a responder the blueprint cap refused did not run: the
 // asking stage goes on, so it names no stop.
 func (s *capStop) reason() string {
-	if s.unpriced != "" {
-		return s.unpriced
-	}
-
 	return "the " + s.shortfall()
 }
 
@@ -979,13 +991,13 @@ func capStopOf(e store.Event) (string, bool) {
 	return p.Stage, true
 }
 
-// runCap is what the blueprint cap says of a run of kind on stageID on
-// model m: the ledger's spend as it starts, which its limit takes off the
-// blueprint cap in force, or a refusal. It refuses a capped blueprint whose
-// run would be unpriced, since the cap could not bind, a spent cap, and
-// less left than the run's floor. It seeds the blueprint's live cap from
-// the store and reports nothing.
-func (c *Controller) runCap(ctx context.Context, bp store.Blueprint, kind, stageID string, m runModel) (runBudget, error) {
+// runCap is what the blueprint cap says of a run of kind on stageID: the
+// ledger's spend as it starts, which its limit takes off the blueprint cap
+// in force, or a refusal of a spent cap or of less left than the run's
+// floor. An unpriced endpoint run, which the cap cannot bind once started,
+// meets both refusals too. It seeds the blueprint's live cap from the store
+// and reports nothing.
+func (c *Controller) runCap(ctx context.Context, bp store.Blueprint, kind, stageID string) (runBudget, error) {
 	// The stored cap, not bp's: a chain of runs holds bp from its start, and
 	// a cap command changes the stored one.
 	cur, err := c.opts.Store.GetBlueprint(ctx, bp.ID)
@@ -1008,15 +1020,6 @@ func (c *Controller) runCap(ctx context.Context, bp store.Blueprint, kind, stage
 	}
 
 	stop := &capStop{stage: stageID, capUSD: capUSD, spent: spent, sliced: c.sliced(ctx, bp.ID)}
-
-	if m.price == nil {
-		stop.unpriced = fmt.Sprintf("cost cap %.2f USD is set but model %q has no price, so the cap cannot bind; pick a priced model, or reply `cap off` to lift the cap", capUSD, m.name)
-		if m.override {
-			stop.unpriced = fmt.Sprintf("cost cap %.2f USD is set but model %q, the configured override for stage %s, has no price (CM prices only the session model), so the cap cannot bind; drop the override, or reply `cap off` to lift the cap", capUSD, m.name, pack.StageName(stageID, stop.sliced))
-		}
-
-		return runBudget{refused: stop}, nil
-	}
 
 	if leftCents(capUSD, spent) <= 0 {
 		return runBudget{refused: stop}, nil
@@ -1113,12 +1116,12 @@ func (c *Controller) capStopAfter(ctx context.Context, id string, capUSD float64
 	return stop, nil
 }
 
-// capAllows reports whether a stage run of stageID on model m may start
-// under the blueprint's cost cap, and the ledger's spend its limit counts
-// from (see runCap). A refusal is a cap stop reported to the panel, with
-// refused merged into its event payload, and leaves the blueprint idle.
-func (c *Controller) capAllows(ctx context.Context, au audit, bp store.Blueprint, stageID string, m runModel, refused map[string]any) (runBudget, bool) {
-	b, err := c.runCap(ctx, bp, store.RunKindStage, stageID, m)
+// capAllows reports whether a stage run of stageID may start under the
+// blueprint's cost cap, and the ledger's spend its limit counts from (see
+// runCap). A refusal is a cap stop reported to the panel, with refused
+// merged into its event payload, and leaves the blueprint idle.
+func (c *Controller) capAllows(ctx context.Context, au audit, bp store.Blueprint, stageID string, refused map[string]any) (runBudget, bool) {
+	b, err := c.runCap(ctx, bp, store.RunKindStage, stageID)
 	if err != nil {
 		c.fail(ctx, au, bp.ID, 0, err.Error())
 

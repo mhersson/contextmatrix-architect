@@ -168,7 +168,7 @@ func (c *Controller) finish(ctx context.Context, sess *session, id string, snap 
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		payload := snap.endPayload()
-		payload["priced"] = sess.price != nil
+		payload["priced"] = sess.ownModel().bindsCap()
 
 		if cost, err := c.opts.Store.BlueprintCost(ctx, id); err != nil {
 			c.opts.Logger.Warn("blueprint: the closing summary goes without the cost", "blueprint", id, "error", err)

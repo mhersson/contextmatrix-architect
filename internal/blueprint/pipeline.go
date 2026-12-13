@@ -587,9 +587,8 @@ func (c *Controller) input(ctx, runCtx context.Context, r *run, sess *session, i
 func (c *Controller) need(ctx, runCtx context.Context, r *run, sess *session, bp store.Blueprint, text, msgID string) error {
 	first := c.opts.Pack.Stages[0]
 	need := sess.audit.text(text)
-	m := c.modelFor(sess, first.Persona)
 
-	if _, ok := c.capAllows(ctx, sess.audit, bp, first.ID, m, map[string]any{"message_id": msgID, "need": need}); !ok {
+	if _, ok := c.capAllows(ctx, sess.audit, bp, first.ID, map[string]any{"message_id": msgID, "need": need}); !ok {
 		c.release(bp.ID, r)
 
 		return nil

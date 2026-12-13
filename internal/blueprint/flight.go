@@ -19,7 +19,9 @@ type flight struct {
 	model     string
 	round     int
 	startedAt time.Time
-	price     *protocol.ModelPrice
+	// price meters the run's lines; bindsCap is what the view calls priced.
+	price    *protocol.ModelPrice
+	bindsCap bool
 	// limit is read afresh by each view: a cap reply moves what binds a
 	// priced run.
 	limit runLimit
@@ -98,7 +100,7 @@ func (f *flight) view() flightView {
 
 	return flightView{
 		runID: f.runID, stage: f.stage, kind: f.kind, persona: f.persona, model: f.model, round: f.round,
-		startedAt: f.startedAt, priced: f.price != nil, capUSD: capUSD,
+		startedAt: f.startedAt, priced: f.bindsCap, capUSD: capUSD,
 		turns: f.turns, toolCalls: f.toolCalls, tokens: f.tokens, spent: f.spent, charged: f.charged,
 	}
 }
