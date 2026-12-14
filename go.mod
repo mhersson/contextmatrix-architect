@@ -12,7 +12,7 @@ require (
 	github.com/knadh/koanf/v2 v2.4.1
 	github.com/mhersson/contextmatrix-backendkit v0.17.0
 	github.com/mhersson/contextmatrix-harness v0.29.0
-	github.com/mhersson/contextmatrix-protocol v0.49.0
+	github.com/mhersson/contextmatrix-protocol v0.50.0
 	github.com/mhersson/contextmatrix-vendorkit v0.2.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/spf13/cobra v1.10.2
